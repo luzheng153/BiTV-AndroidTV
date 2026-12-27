@@ -105,8 +105,38 @@ final class PlaybackSourceResolver {
             r.codec = p.videoCodec > 0 ? p.videoCodec : 7;
             r.audioCodec = p.audioCodec;
             r.accept = p.accept;
-            r.oid = p.cid > 0 ? p.cid : BiliApi.pgcCid(req.epId);
-            r.durationMs = p.durationMs > 0 ? p.durationMs : BiliApi.pgcEpDuration(req.epId);
+            long cid = p.cid;
+            long durMs = p.durationMs;
+            // 整季详情带短期缓存：一次拿到就同时补齐当前 cid、时长与右侧剧集列表，
+            // 不再让 pgcCid / pgcEpDuration 各自完整拉一遍全季详情。
+            try {
+                BiliApi.Season season = BiliApi.pgcSeasonByEp(req.epId);
+                if (season != null && season.episodes != null && !season.episodes.isEmpty()) {
+                    r.pages = new ArrayList<>();
+                    for (int i = 0; i < season.episodes.size(); i++) {
+                        BiliApi.Ep ep = season.episodes.get(i);
+                        if (ep == null) continue;
+                        BiliApi.Pg g = new BiliApi.Pg();
+                        g.page = r.pages.size() + 1;
+                        g.cid = ep.cid;
+                        g.epId = ep.epId;
+                        g.part = ep.longTitle != null ? ep.longTitle : "";
+                        g.durationMs = ep.durationMs;
+                        r.pages.add(g);
+                        if (ep.epId == req.epId) {
+                            if (cid <= 0 && ep.cid > 0) cid = ep.cid;
+                            if (durMs <= 0 && ep.durationMs > 0) durMs = ep.durationMs;
+                            // 番剧字幕 /x/player/v2 需要 bvid 或 aid（session.bvid 为空），这里补上当前集的 aid
+                            if (ep.aid > 0) r.aid = ep.aid;
+                        }
+                    }
+                    if (TextUtils.isEmpty(r.title) && !TextUtils.isEmpty(season.title)) r.title = season.title;
+                }
+            } catch (Exception se) {
+                com.dsfish.bilitv.AppLog.w("BiliTV", "pgc episodes fill failed (fallback): " + se.getMessage());
+            }
+            r.oid = cid > 0 ? cid : BiliApi.pgcCid(req.epId);
+            r.durationMs = durMs > 0 ? durMs : BiliApi.pgcEpDuration(req.epId);
             return r;
         }
 
@@ -156,10 +186,12 @@ final class PlaybackSourceResolver {
     /** 预取缓存键：必须与真正 load() 的请求参数完全一致，避免拿错清晰度/编码的地址。 */
     static String cacheKey(Request req) {
         if (req == null || req.live) return "";
+        // PGC 取流只按 epId 区分（cid 在起播后由结果回填，若计入键会导致预取的 cid=0 与播放时的非零 cid 失配）
+        long cidForKey = req.pgc ? 0 : req.cid;
         return (req.pgc ? "P" : "V")
                 + "|ep=" + req.epId
                 + "|bv=" + (req.bvid == null ? "" : req.bvid)
-                + "|cid=" + req.cid
+                + "|cid=" + cidForKey
                 + "|qn=" + req.qn
                 + "|codec=" + req.wantCodec
                 + "|dolby=" + (req.wantDolby ? 1 : 0);

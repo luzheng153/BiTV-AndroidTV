@@ -89,6 +89,25 @@ public class Http {
         SHARED_POOL.evictAll();
     }
 
+    /**
+     * IPv4 排前面（纯 Java 静态方法便于单测）。
+     * 小米盒子 4 实测：系统拿到联通全局 IPv6 地址（2408:...），但 `ip -6 route` 没有默认网关（IPv6 假通）。
+     * OkHttp 3.12 没有双栈并发竞速，IPv6 排前面会白等超时；这里只调顺序不过滤 IPv6，IPv6-only 网络仍可回退。
+     */
+    static List<InetAddress> preferIpv4(List<InetAddress> src) {
+        List<InetAddress> v4 = new ArrayList<>();
+        List<InetAddress> v6 = new ArrayList<>();
+        if (src != null) {
+            for (InetAddress a : src) {
+                if (a == null) continue;
+                if (a instanceof java.net.Inet4Address) v4.add(a);
+                else v6.add(a);
+            }
+        }
+        v4.addAll(v6);
+        return v4;
+    }
+
     /** 带 TTL 的内存 DNS 缓存：避免同一批 CDN 域名反复走系统 DNS。 */
     private static final class DnsCache implements Dns {
         private static final long TTL_MS = 3 * 60 * 1000L;
@@ -120,8 +139,10 @@ public class Http {
             if (hit != null && hit.expireAt > now) return hit.addresses;
             List<InetAddress> resolved = Dns.SYSTEM.lookup(hostname);
             if (resolved != null && !resolved.isEmpty()) {
+                List<InetAddress> ordered = preferIpv4(resolved);
                 if (cache.size() >= MAX_ENTRIES) cache.clear();
-                cache.put(hostname, new Entry(new ArrayList<>(resolved), now + TTL_MS));
+                cache.put(hostname, new Entry(ordered, now + TTL_MS));
+                return ordered;
             }
             return resolved;
         }
@@ -151,7 +172,7 @@ public class Http {
     /** 首次启动生成 buvid3（B 站风控必需） */
     public static void ensureBuvid() {
         if (TextUtils.isEmpty(Sp.get("buvid3", ""))) {
-            String b = UUID.randomUUID().toString().toUpperCase().replace("-", "") + "infoc";
+            String b = UUID.randomUUID().toString().toUpperCase(java.util.Locale.US).replace("-", "") + "infoc";
             Sp.put("buvid3", b);
             Sp.putLong("b_nut", System.currentTimeMillis() / 1000);
         }
@@ -568,7 +589,7 @@ public class Http {
      * 从响应头里提取 Set-Cookie 中需要持久化的登录字段并合并到本地。
      * 空值 / deleted / Max-Age=0 / 已过期视为删除该字段。
      */
-    public static void saveCookies(List<String> setCookieHeaders) {
+    public static synchronized void saveCookies(List<String> setCookieHeaders) {
         if (setCookieHeaders == null || setCookieHeaders.isEmpty()) return;
         String saved = Sp.get("cookie", "");
         String merged = CookieHeader.merge(saved, setCookieHeaders, System.currentTimeMillis());

@@ -105,24 +105,15 @@ final class VideoApi {
     }
 
     /** 取视频字幕轨道列表（普通视频 / 番剧共用 /x/player/v2；未登录或没有字幕时返回空列表） */
-    public static List<SubtitleTrack> subtitleTracks(String bvid, long cid, long epId)
+    public static List<SubtitleTrack> subtitleTracks(String bvid, long cid, long epId, long aid)
             throws Exception {
-        StringBuilder url = new StringBuilder(API).append("/x/player/v2?");
-        boolean hasParam = false;
-        if (!TextUtils.isEmpty(bvid)) {
-            url.append("bvid=").append(bvid);
-            hasParam = true;
-        }
-        if (cid > 0) {
-            if (hasParam) url.append('&');
-            url.append("cid=").append(cid);
-            hasParam = true;
-        }
-        if (epId > 0) {
-            if (hasParam) url.append('&');
-            url.append("ep_id=").append(epId);
-        }
-        JSONObject o = getJson(url.toString(), REF_WWW);
+        Map<String, String> qp = new HashMap<>();
+        if (!TextUtils.isEmpty(bvid)) qp.put("bvid", bvid);
+        if (aid > 0) qp.put("aid", String.valueOf(aid));
+        if (cid > 0) qp.put("cid", String.valueOf(cid));
+        if (epId > 0) qp.put("ep_id", String.valueOf(epId));
+        // /x/player/v2 现在同样校验 WBI 签名，未签名直接回「请求错误」
+        JSONObject o = getSignedJson(API + "/x/player/v2", qp, REF_WWW);
         JSONObject data = o.optJSONObject("data");
         if (data == null) return new ArrayList<>();
         JSONObject sub = data.optJSONObject("subtitle");

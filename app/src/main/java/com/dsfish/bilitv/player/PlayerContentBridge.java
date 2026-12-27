@@ -52,9 +52,13 @@ final class PlayerContentBridge implements PlaylistController.Host,
         viewport.applyAspect();
     }
 
-    /** 右侧面板：播放列表（按 P）+ 相关视频。单 P 视频没有分 P 时整个面板就是相关视频 */
+    /** 右侧面板选集：普通视频切分 P / 合集换 bvid，番剧 / 影视原地切 ep_id。 */
     @Override
     public void playPage(int page) {
+        if (session.isPgc()) {
+            playPgcPage(page);
+            return;
+        }
         if (playlist.isPagesEmpty()) return;
         BiliApi.Pg target = playlist.findPage(page);
         if (target == null) return;
@@ -66,7 +70,7 @@ final class PlayerContentBridge implements PlaylistController.Host,
         }
         playlist.setCurPage(page);
         playlist.hide();
-        historyReporter.stop();
+        historyReporter.flushAndStop();   // 切集前先把旧 cid 的最后进度按当前快照入队发出
         applyAspect();
         engine.stopForReload();                // 旧流立刻停掉：别让用户对着「还在播的旧画面」按空键
         session.historyAid = 0;
@@ -79,6 +83,41 @@ final class PlayerContentBridge implements PlaylistController.Host,
         danmaku.resetVideoState();
         overlay.showInfo("");
         overlay.showHud("P" + page + (TextUtils.isEmpty(target.part) ? "" : " " + target.part));
+        engine.load();
+    }
+
+    /** 番剧 / 影视原地切换剧集：session 模式保持 PGC，更新 epId 与 cid 后重新取流（优先命中下一集预取缓存）。 */
+    private void playPgcPage(int page) {
+        if (playlist.isPagesEmpty()) {
+            playlist.hide();
+            overlay.showHud("剧集列表还在加载，请稍后再试");
+            return;
+        }
+        BiliApi.Pg target = playlist.findPage(page);
+        if (target == null || target.epId <= 0) {
+            playlist.hide();
+            return;
+        }
+        if (target.epId == session.epId) {
+            playlist.hide();
+            return;
+        }
+        playlist.setCurPage(page);
+        playlist.hide();
+        historyReporter.flushAndStop();   // 切集前先把旧 cid 的最后进度按当前快照入队发出
+        applyAspect();
+        engine.stopForReload();
+        session.epId = target.epId;
+        session.cid = target.cid;
+        session.historyAid = 0;
+        session.upMid = 0;
+        viewport.clearSourceSize();
+        overlay.resetTimeTextCache();
+        engine.resetForNewItem();
+        session.prepared = false;
+        danmaku.resetVideoState();
+        overlay.showInfo("");
+        overlay.showHud("第 " + page + " 集" + (TextUtils.isEmpty(target.part) ? "" : " " + target.part));
         engine.load();
     }
 
@@ -114,6 +153,27 @@ final class PlayerContentBridge implements PlaylistController.Host,
         }, exclude);
     }
 
+    @Override
+    public void replayCurrent() {
+        if (session.destroyed || session.player == null || session.isLive()) return;
+        playlist.hide();
+        historyReporter.discardAndStop();   // 同一 cid 回 0 重播：旧位置作废，丢弃未发出的旧秒数
+        // 原地 seek 回 0 不重新取流；告知 RebufferGuard 这是一次主动 seek，缓冲不计入卡顿降档
+        engine.noteSeekForRebuffer(android.os.SystemClock.elapsedRealtime());
+        session.rebufferStartAtMs = 0;
+        session.player.seekTo(0);
+        session.player.setPlayWhenReady(true);
+        historyReporter.start();
+        overlay.seekFeedback();
+        overlay.showHud("重新播放");
+    }
+
+    @Override
+    public boolean isPlaybackEnded() {
+        return session.player != null
+                && session.player.getPlaybackState() == com.google.android.exoplayer2.Player.STATE_ENDED;
+    }
+
     /** 在当前界面里换一个视频继续播（相关推荐点选 / 手动选播）：清空充电跳过记录后走统一切换流程。 */
     @Override
     public void playVideo(String newBvid, String newTitle) {
@@ -129,7 +189,7 @@ final class PlayerContentBridge implements PlaylistController.Host,
     private void switchToVideo(String newBvid, String newTitle) {
         if (TextUtils.isEmpty(newBvid)) return;
         playlist.hide();
-        historyReporter.stop();
+        historyReporter.flushAndStop();
         applyAspect();                  // 换视频先恢复默认画面框，竖屏回调会再按实际比例收窄
         engine.stopForReload();
         session.historyAid = 0;
@@ -158,6 +218,11 @@ final class PlayerContentBridge implements PlaylistController.Host,
     @Override
     public boolean isVideoMode() {
         return session.isVideo();
+    }
+
+    @Override
+    public boolean isPgcMode() {
+        return session.isPgc();
     }
 
     @Override

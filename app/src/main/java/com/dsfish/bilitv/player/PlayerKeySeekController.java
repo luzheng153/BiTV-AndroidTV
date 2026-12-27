@@ -108,22 +108,22 @@ final class PlayerKeySeekController {
 
     /**
      * 长按时间对应的预览偏移量（毫秒）。
-     * 0~2 秒：30 秒/秒；2~5 秒：60 秒/秒；5 秒后：120 秒/秒。
-     * 按视频总时长封顶速度：≤10 分钟最高 30 秒/秒，10~30 分钟最高 60 秒/秒，更长才到 120 秒/秒。
+     * 0~2 秒：60 秒/秒；2~5 秒：120 秒/秒；5 秒后：240 秒/秒。
+     * 按视频总时长封顶速度：≤10 分钟最高 60 秒/秒，10~30 分钟最高 120 秒/秒，更长才到 240 秒/秒。
      * 最短保持单击步长 10 秒。
      */
     static long keySeekOffsetFor(long heldMs, long durationMs) {
         long maxRate;
         if (durationMs > 0 && durationMs <= 10 * 60_000L) {
-            maxRate = 30;
-        } else if (durationMs > 0 && durationMs <= 30 * 60_000L) {
             maxRate = 60;
-        } else {
+        } else if (durationMs > 0 && durationMs <= 30 * 60_000L) {
             maxRate = 120;
+        } else {
+            maxRate = 240;
         }
-        long offset = Math.min(Math.max(0, heldMs), 2_000) * 30;
+        long offset = Math.min(Math.max(0, heldMs), 2_000) * 60;
         long second = Math.min(Math.max(heldMs - 2_000, 0), 3_000);
-        offset += second * Math.min(60, maxRate);
+        offset += second * Math.min(120, maxRate);
         long third = Math.max(heldMs - 5_000, 0);
         offset += third * maxRate;
         if (offset < KEY_SEEK_TAP_STEP) offset = KEY_SEEK_TAP_STEP;

@@ -56,6 +56,20 @@ public class PlaybackSourceResolverTest {
     }
 
     @Test
+    public void pgcCacheKeyIgnoresResolvedCidWhileVideoKeepsCid() {
+        PlaybackSourceResolver.Request prefetch = new PlaybackSourceResolver.Request(
+                false, true, "", 0, 789L, 0, 112, 12, true, null, new HashSet<String>());
+        PlaybackSourceResolver.Request afterMetadataFilled = new PlaybackSourceResolver.Request(
+                false, true, "", 0, 789L, 987654L, 112, 12, true, null, new HashSet<String>());
+        assertEquals(PlaybackSourceResolver.cacheKey(prefetch),
+                PlaybackSourceResolver.cacheKey(afterMetadataFilled));
+
+        PlaybackSourceResolver.Request v1 = videoReq("BV1xx", 111L, 80, 7, false);
+        PlaybackSourceResolver.Request v2 = videoReq("BV1xx", 222L, 80, 7, false);
+        assertNotEquals(PlaybackSourceResolver.cacheKey(v1), PlaybackSourceResolver.cacheKey(v2));
+    }
+
+    @Test
     public void nextCandReturnsNullForNullOrEmpty() {
         assertNull(PlaybackSourceResolver.nextCand(null, 0));
         assertNull(PlaybackSourceResolver.nextCand(Collections.<String>emptyList(), 3));

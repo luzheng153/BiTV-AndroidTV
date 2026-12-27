@@ -2,62 +2,68 @@ package com.dsfish.bilitv.player;
 
 import android.os.Handler;
 import android.os.Looper;
+import android.text.TextUtils;
 
 import com.dsfish.bilitv.util.PlaySettings;
 
 /**
- * 播放结束后的自动连播调度：0 秒立即切下一条，其余秒数在面板上倒计时切换。
- * 只负责倒计时与触发，实际切集/刷新列表通过 Host 回到 PlaylistController。
+ * 播放结束后的自动连播调度：按 EndOfPlaybackPolicy 决策走下一集、回第 1 集、原地重播或接相关推荐。
+ * 只负责倒计时、异步代次防护与触发，实际切集/重播通过 Host 回到 PlaylistController。
  */
 final class PlaylistAutoNextController {
+
+    interface RelatedTargetCallback {
+        void onTarget(String bvid, String title);
+    }
 
     interface Host {
         boolean isAlive();
 
+        /** 普通视频或番剧（非直播） */
         boolean isVideoMode();
 
         boolean hasNextItem();
 
+        /** 列表总集数（分 P / 合集 / 整季剧集） */
+        int listSize();
+
+        String nextItemTitle();
+
         void playNextInList();
+
+        void playFirstInList();
+
+        void replayCurrent();
+
+        /** 仅普通视频（非番剧）可接相关推荐 */
+        boolean canPlayRelated();
+
+        void playVideo(String bvid, String title);
+
+        /** 当前播放器是否仍处于播完状态（用于异步相关推荐返回前的二次校验） */
+        boolean isPlaybackEnded();
+
+        void fetchFirstRelated(RelatedTargetCallback cb);
 
         void showPlaylist();
 
-        void showAutoNextTitle(int seconds);
+        void showAutoNextTitle(String title);
 
         boolean isPanelVisible();
     }
+
+    private static final int KIND_NEXT = 1;
+    private static final int KIND_WRAP = 2;
+    private static final int KIND_RELATED = 3;
 
     private final Host host;
     private final Handler handler = new Handler(Looper.getMainLooper());
 
     /** 播完自动切下一条的倒计时（秒），0 = 没在倒计时 */
     private int autoNextLeft = 0;
-
-    private final Runnable autoNextNow = new Runnable() {
-        @Override
-        public void run() {
-            if (!host.isAlive()) return;
-            // v3.2.1：0 秒档不再要求面板可见 —— 播完直接切下一条，不闪面板
-            host.playNextInList();
-        }
-    };
-
-    private final Runnable autoNextTick = new Runnable() {
-        @Override
-        public void run() {
-            if (!host.isAlive() || !host.isPanelVisible() || autoNextLeft <= 0) {
-                return;
-            }
-            autoNextLeft--;
-            if (autoNextLeft <= 0) {
-                autoNextLeft = 0;
-                host.playNextInList();
-                return;
-            }
-            updateAutoNextTitle();
-            handler.postDelayed(this, 1000);
-        }
-    };
+    private int countdownKind = 0;
+    /** 每次 onPlaybackEnded / stop 自增：作废之前排队的 post、倒计时结束回调与慢返回的相关推荐请求 */
+    private int actionGen = 0;
 
     PlaylistAutoNextController(Host host) {
         this.host = host;
@@ -67,46 +73,142 @@ final class PlaylistAutoNextController {
         return autoNextLeft > 0;
     }
 
-    /** 播完后的自动连播 / 面板展示策略。 */
+    /** 播完后的自动连播 / 重播 / 面板展示策略。 */
     void onPlaybackEnded() {
-        if (!host.isVideoMode()) return;
-        int autoSec = PlaySettings.autoNextSec();
-        if (host.hasNextItem() && autoSec == 0) {
-            // v3.2.1：0 秒档 = 播完立刻切下一条，不铺面板（以前会闪一帧面板）
-            // 用 post 而不是在 ExoPlayer 状态回调里直接 load，避开 stop() 的重入
-            handler.post(autoNextNow);
-        } else {
-            host.showPlaylist();
-            if (host.hasNextItem() && autoSec > 0) {
-                startAutoNext();   // 按设置延迟自动切下一条（关闭则只停在面板）
-            }
+        stop();
+        if (!host.isVideoMode() || !host.isPlaybackEnded()) return;
+        EndOfPlaybackPolicy.Decision d = EndOfPlaybackPolicy.decide(
+                PlaySettings.playMode(), host.listSize(), host.hasNextItem(),
+                PlaySettings.autoNextSec(), host.canPlayRelated(), PlaySettings.autoRelated());
+        final int gen = actionGen;
+        switch (d.action) {
+            case REPLAY_CURRENT:
+                // 不在 ExoPlayer 状态回调栈里直接 seekTo，post 到下一轮主循环执行
+                handler.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        if (gen != actionGen || !host.isAlive() || !host.isPlaybackEnded()) return;
+                        host.replayCurrent();
+                    }
+                });
+                break;
+            case PLAY_NEXT:
+                if (d.delaySec == 0) {
+                    runImmediate(gen, KIND_NEXT);
+                } else {
+                    host.showPlaylist();
+                    if (host.isPanelVisible()) startCountdown(d.delaySec, KIND_NEXT);
+                }
+                break;
+            case WRAP_FIRST:
+                if (d.delaySec == 0) {
+                    runImmediate(gen, KIND_WRAP);
+                } else {
+                    host.showPlaylist();
+                    if (host.isPanelVisible()) startCountdown(d.delaySec, KIND_WRAP);
+                }
+                break;
+            case PLAY_RELATED:
+                if (d.delaySec == 0) {
+                    startRelatedRequest(gen);
+                } else {
+                    host.showPlaylist();
+                    if (host.isPanelVisible()) startCountdown(d.delaySec, KIND_RELATED);
+                }
+                break;
+            default:
+                host.showPlaylist();
+                break;
         }
     }
 
-    /** 播完自动切下一条：按用户设置的秒数倒计时（0 秒立即切换，关闭则只停在面板）。 */
-    private void startAutoNext() {
-        stop();
-        int delay = PlaySettings.autoNextSec();
-        if (delay < 0) return;
-        if (delay == 0) {
-            // 用 post 而不是在 ExoPlayer 状态回调里直接 load，避开 stop() 的重入
-            handler.post(autoNextNow);
-            return;
-        }
-        autoNextLeft = delay;
-        updateAutoNextTitle();
+    private void runImmediate(final int gen, final int kind) {
+        handler.post(new Runnable() {
+            @Override
+            public void run() {
+                if (gen != actionGen || !host.isAlive() || !host.isPlaybackEnded()) return;
+                if (kind == KIND_WRAP) host.playFirstInList();
+                else host.playNextInList();
+            }
+        });
+    }
+
+    private void startCountdown(int seconds, int kind) {
+        autoNextLeft = Math.max(1, seconds);
+        countdownKind = kind;
+        updateCountdownTitle();
         handler.postDelayed(autoNextTick, 1000);
+    }
+
+    private void updateCountdownTitle() {
+        if (autoNextLeft <= 0) return;
+        if (countdownKind == KIND_RELATED) {
+            host.showAutoNextTitle("接下来播放相关推荐（" + autoNextLeft + " 秒后切换）");
+        } else if (countdownKind == KIND_WRAP) {
+            host.showAutoNextTitle("列表循环：回到第 1 集（" + autoNextLeft + " 秒后切换）");
+        } else {
+            host.showAutoNextTitle("接下来播放：" + host.nextItemTitle()
+                    + "（" + autoNextLeft + " 秒后自动切换）");
+        }
+    }
+
+    private final Runnable autoNextTick = new Runnable() {
+        @Override
+        public void run() {
+            if (!host.isAlive() || autoNextLeft <= 0) return;
+            if (!host.isPanelVisible()) {
+                stop();
+                return;
+            }
+            autoNextLeft--;
+            if (autoNextLeft <= 0) {
+                int kind = countdownKind;
+                autoNextLeft = 0;
+                countdownKind = 0;
+                final int gen = actionGen;
+                if (kind == KIND_RELATED) {
+                    startRelatedRequest(gen);
+                } else {
+                    runImmediate(gen, kind);
+                }
+                return;
+            }
+            updateCountdownTitle();
+            handler.postDelayed(this, 1000);
+        }
+    };
+
+    /**
+     * 异步拉相关推荐第一条：先 post 一层，确保即使相关推荐缓存命中导致同步回调，
+     * `playVideo -> player.stop()/load()` 也不会发生在 ExoPlayer 的 onPlaybackStateChanged 回调栈里。
+     * 再用 actionGen + isPlaybackEnded 双保险，防止等待期间用户手动切集/重播后旧回调抢跳。
+     */
+    private void startRelatedRequest(final int gen) {
+        handler.post(new Runnable() {
+            @Override
+            public void run() {
+                if (gen != actionGen || !host.isAlive() || !host.isPlaybackEnded()) return;
+                host.fetchFirstRelated(new RelatedTargetCallback() {
+                    @Override
+                    public void onTarget(String bvid, String title) {
+                        if (gen != actionGen || !host.isAlive() || !host.isPlaybackEnded()) return;
+                        if (TextUtils.isEmpty(bvid)) {
+                            host.showPlaylist();
+                            host.showAutoNextTitle("没有可连播的相关推荐，已停止连播");
+                            return;
+                        }
+                        host.playVideo(bvid, title);
+                    }
+                });
+            }
+        });
     }
 
     void stop() {
         autoNextLeft = 0;
+        countdownKind = 0;
+        actionGen++;
         handler.removeCallbacks(autoNextTick);
-        handler.removeCallbacks(autoNextNow);
-    }
-
-    private void updateAutoNextTitle() {
-        if (autoNextLeft <= 0) return;
-        host.showAutoNextTitle(autoNextLeft);
     }
 
     void destroy() {

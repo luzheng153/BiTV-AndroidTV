@@ -82,6 +82,25 @@
             android:text="取消" />
     </LinearLayout>
 
+    <!-- 搜索联想：输入后防抖拉取，最多 3 列 × 3 行，方向键直达、确定即搜 -->
+    <TextView
+        android:id="@+id/suggest_label"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="14dp"
+        android:textSize="14sp"
+        android:textColor="@color/text_secondary"
+        android:text="搜索联想（收起键盘后 ↓ 直达 · 左右选择 · 确定直接搜）"
+        android:visibility="gone" />
+
+    <LinearLayout
+        android:id="@+id/suggest_box"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="8dp"
+        android:orientation="vertical"
+        android:visibility="gone" />
+
     <!-- 历史搜索：最多记住 12 个（一屏 4×3），点一下直接搜索 -->
     <LinearLayout
         android:layout_width="match_parent"

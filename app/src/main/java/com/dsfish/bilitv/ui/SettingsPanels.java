@@ -14,6 +14,7 @@ import com.dsfish.bilitv.util.DmSettings;
 import com.dsfish.bilitv.util.PlaySettings;
 import com.dsfish.bilitv.util.PlaybackStats;
 import com.dsfish.bilitv.util.RecommendSettings;
+import com.dsfish.bilitv.util.SleepTimerSettings;
 import com.dsfish.bilitv.util.Sp;
 
 /**
@@ -89,6 +90,26 @@ final class SettingsPanels {
         final OptionPanel.Group gAutoNext = panel.addGroup("播放列表自动播放",
                 PlaySettings.AUTO_NEXT_NAMES, PlaySettings.autoNextIndex());
         panel.addNote("播完会弹出「接下来播放」并倒计时，这段时间按返回键可取消；分P 视频按 P 顺序走。选择 0 秒时播完立即切换。");
+        final OptionPanel.Group gPlayMode = panel.addGroup("循环播放模式",
+                PlaySettings.MODE_NAMES, PlaySettings.playMode());
+        panel.addNote("单集循环立即原地重播；列表循环播完最后一集回到第 1 集（自动连播选「关闭」时列表循环仍会接续）。");
+        final OptionPanel.Group gAutoRelated = panel.addGroup("单集播完连播相关推荐",
+                new String[]{"开启（单P / 最后一集播完接相关推荐第一条）", "关闭（默认）"},
+                PlaySettings.autoRelated() ? 0 : 1);
+        panel.addNote("开启后，单 P 视频或最后一集播完且没有下一集时自动播放右侧相关推荐；番剧始终按剧集列表走，不接相关推荐。");
+        if (SleepTimerSettings.isExpired(System.currentTimeMillis())) {
+            SleepTimerSettings.clear();   // 清理后台期间已到点的残留，避免旧档位残留在面板上
+        }
+        final int initialSleepIdx = SleepTimerSettings.index();
+        final OptionPanel.Group gSleep = panel.addGroup("睡眠定时",
+                SleepTimerSettings.NAMES, initialSleepIdx);
+        String sleepLeft = SleepTimerSettings.remainingLabel(System.currentTimeMillis());
+        int pendingSleep = SleepTimerSettings.pendingMinutes();
+        String sleepState = pendingSleep > 0
+                ? ("已预设 " + pendingSleep + " 分钟，进播放器后才开始倒计时。")
+                : (sleepLeft.isEmpty() ? "" : ("当前睡眠定时：" + sleepLeft + "。"));
+        panel.addNote(sleepState
+                + "在此设置只保存档位，进入播放器后才开始倒计时并执行；到点自动保存进度退出播放（在播放器内改则立即计时）。");
         // 免登录 1080P（照 PiliPlus 的 p1080 / try_look=1）：未登录默认关、可手动开；
         // 已登录账号固定关闭、禁止开启（整组只留一行，避免误选）。
         final boolean loggedIn = Sp.isLogin();
@@ -120,11 +141,19 @@ final class SettingsPanels {
                 }
                 int autoNextSec = PlaySettings.AUTO_NEXT_SECONDS[gAutoNext.selected()];
                 PlaySettings.setAutoNextSec(autoNextSec);
+                PlaySettings.setPlayMode(gPlayMode.selected());
+                PlaySettings.setAutoRelated(gAutoRelated.selected() == 0);
+                if (gSleep.selected() != initialSleepIdx) {
+                    SleepTimerSettings.scheduleOnPlayerEnter(
+                            SleepTimerSettings.minutesAt(gSleep.selected()));
+                }
                 boolean p1080 = !Sp.isLogin() && gP1080.selected() == 0;
                 PlaySettings.setP1080(p1080);
                 Toast.makeText(activity,
                         (avc ? "AVC 优先" : "HEVC 优先") + " · " + CdnSettings.summary()
                                 + " · 自动连播" + (autoNextSec < 0 ? "关" : "开（" + autoNextSec + "秒）")
+                                + " · " + PlaySettings.playModeSummary()
+                                + (PlaySettings.autoRelated() ? " · 相关连播开" : "")
                                 + " · 免登录1080P" + (p1080 ? "开" : "关"),
                         Toast.LENGTH_SHORT).show();
             }
@@ -217,10 +246,14 @@ final class SettingsPanels {
                 new String[]{"自动管理（Glide 上限 80 MB，自动淘汰）", "现在清理一次"}, 0);
         final OptionPanel.Group gStats = panel.addGroup("播放统计",
                 new String[]{"保留（默认）", "清空统计"}, 0);
-        panel.addNote("内存缓存上限 20 MB、Bitmap 池 16 MB、磁盘封面 80 MB；缓存只存封面图，清掉不影响登录和偏好。\n\n"
+        final OptionPanel.Group gDiag = panel.addGroup("诊断报告",
+                new String[]{"不导出（默认）", "导出诊断报告（免权限存到本机）"}, 0);
+        String lastExport = Sp.get("diag_last_export", "");
+        panel.addNote("内存缓存上限 20 MB、Bitmap 池 32 MB、磁盘封面 80 MB；缓存只存封面图，清掉不影响登录和偏好。\n\n"
                 + Diag.summary(activity) + "\n\n"
-                + PlaybackStats.summary() + "\n\n"
-                + "小米盒子4 / Android TV 专用，调试签名，仅供自用。");
+                + PlaybackStats.summary()
+                + (lastExport.isEmpty() ? "" : ("\n\n上次导出：" + lastExport + "\n（adb 执行 adb pull <上面路径> 即可取出）"))
+                + "\n\n小米盒子4 / Android TV 专用，仅供自用。");
 
         return new PanelSpec("缓存 / 诊断", panel, new Runnable() {
             @Override
@@ -230,6 +263,30 @@ final class SettingsPanels {
                     PlaybackStats.reset();
                     Toast.makeText(activity, "播放统计已清空", Toast.LENGTH_SHORT).show();
                 }
+                if (gDiag.selected() == 1) exportDiagNow();
+            }
+        });
+    }
+
+    /** 设置页「导出诊断报告」：后台生成文件，完成后 Toast 展示完整路径。 */
+    private void exportDiagNow() {
+        Toast.makeText(activity, "正在生成诊断报告…", Toast.LENGTH_SHORT).show();
+        Async.go(activity, new Async.Task<String>() {
+            @Override
+            public String run() throws Exception {
+                return Diag.exportReport(activity.getApplicationContext());
+            }
+        }, new Async.Callback<String>() {
+            @Override
+            public void onSuccess(String path) {
+                if (!host.isUiAlive() || path == null) return;
+                Toast.makeText(activity, "诊断报告已导出：\n" + path, Toast.LENGTH_LONG).show();
+            }
+
+            @Override
+            public void onError(Exception e) {
+                if (!host.isUiAlive()) return;
+                Toast.makeText(activity, "导出失败：" + e.getMessage(), Toast.LENGTH_LONG).show();
             }
         });
     }

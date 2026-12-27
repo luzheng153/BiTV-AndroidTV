@@ -50,18 +50,35 @@ public class DanmakuView extends View {
     /** 寻址阈值：进度前后跳变超过该值视为快进/快退，重新对齐 */
     private static final long SEEK_MS = 700L;
     /** 贴图缓存上限（按内存算，约 16MB，超出按 LRU 淘汰） */
-    private static final int CACHE_BYTES = 16 * 1024 * 1024;
+    private static final int CACHE_BYTES = 8 * 1024 * 1024;
     /** 单张贴图最大宽度，防止超长弹幕吃内存 */
     private static final int BMP_MAX_W = 2048;
+    /** 相同弹幕内容合并窗口（毫秒） */
+    private static final long MERGE_WINDOW_MS = 8000L;
 
     private static class Active {
         Danmaku.Item item;
+        RefBmp ref;
         Bitmap bmp;
         int padLeft;
         long startPos;
         float width;
         int row;
         boolean fixed;
+    }
+
+    /**
+     * 带引用计数的贴图包装：只有「既不在 LRU 缓存中、又没有任何 Active 上屏引用」时才真正 recycle。
+     * Android 6 ART 的 Bitmap 像素在 Dalvik 堆 byte[] 中，不 recycle 只靠 GC 释放会拖很久。
+     */
+    private static final class RefBmp {
+        final Bitmap bmp;
+        int activeRefs;
+        boolean inCache;
+
+        RefBmp(Bitmap bmp) {
+            this.bmp = bmp;
+        }
     }
 
     private final List<Danmaku.Item> all = new ArrayList<>();
@@ -75,16 +92,26 @@ public class DanmakuView extends View {
     private int alphaPct = 80;
     private int maxCount = 10;
 
-    /** 只用于量文字 / 一次性渲染贴图，不参与逐帧绘制 */
-    private final Paint fillPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-    private final Paint strokePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-    /** 逐帧贴图用的画笔，只改 alpha */
+    /** 逐帧贴图用的画笔，只改 alpha（仅在 UI 线程使用） */
     private final Paint bitmapPaint = new Paint();
 
-    private final LruCache<String, Bitmap> cache = new LruCache<String, Bitmap>(CACHE_BYTES) {
+    /** 统一锁：所有 cache.get/put/evictAll 都在持有本锁时调用（锁顺序恒为 cacheLock -> LruCache 内置锁，无死锁） */
+    private final Object cacheLock = new Object();
+    private final LruCache<String, RefBmp> cache = new LruCache<String, RefBmp>(CACHE_BYTES) {
         @Override
-        protected int sizeOf(String key, Bitmap value) {
-            return value.getByteCount();
+        protected int sizeOf(String key, RefBmp value) {
+            return value.bmp.getByteCount();
+        }
+
+        @Override
+        protected void entryRemoved(boolean evicted, String key, RefBmp oldValue, RefBmp newValue) {
+            if (oldValue != null && oldValue != newValue) {
+                // 可重入 cacheLock（调用方本就在 cacheLock 内调 put/evict）
+                synchronized (cacheLock) {
+                    oldValue.inCache = false;
+                    recycleIfFreeLocked(oldValue);
+                }
+            }
         }
     };
 
@@ -95,9 +122,19 @@ public class DanmakuView extends View {
             java.util.Collections.synchronizedSet(new java.util.HashSet<String>());
     /** 每次清缓存递增；排队中的预渲染任务凭它判断结果是否已过期，避免清完又被写回 LRU */
     private volatile int cacheEpoch = 0;
-    /** 预渲染线程专用的画笔（Paint 不是线程安全的，不能和 UI 线程共用） */
-    private final Paint bgFill = new Paint(Paint.ANTI_ALIAS_FLAG);
-    private final Paint bgStroke = new Paint(Paint.ANTI_ALIAS_FLAG);
+    /**
+     * 渲染参数不可变快照：在 UI 线程生成后传入后台任务。
+     * 后台线程只读快照与每次新建的局部 Paint，绝不共享或复制成员 Paint，也不读 View.getWidth()。
+     */
+    static final class RenderSpec {
+        final int viewWidth;
+        final float textSizePx;
+
+        RenderSpec(int viewWidth, float textSizePx) {
+            this.viewWidth = viewWidth;
+            this.textSizePx = textSizePx;
+        }
+    }
     /** 预渲染提前量 */
     private static final long PREFETCH_AHEAD_MS = 3000L;
     /** 单帧最多提交几条预渲染，防止刷爆线程池 */
@@ -128,30 +165,20 @@ public class DanmakuView extends View {
         // 纯展示：不抢焦点、不吃点击，遥控器按键照常传给播放器
         setClickable(false);
         setFocusable(false);
-        fillPaint.setStyle(Paint.Style.FILL);
-        strokePaint.setStyle(Paint.Style.STROKE);
-        strokePaint.setColor(Color.BLACK);
         // 贴图和屏幕 1:1，关掉双线性过滤省一次采样
         bitmapPaint.setFilterBitmap(false);
         applySettings(enabled, 24, alphaPct, maxCount);
     }
 
-    /** 应用设置：开关 / 字号(sp) / 透明度(0-100) / 同屏上限 */
+    /** 应用设置：开关 / 字号(sp) / 透明度(0-100) / 同屏上限（只改简单数值，不改任何共享 Paint） */
     public void applySettings(boolean on, int sizeSp, int alpha, int max) {
         enabled = on;
         alphaPct = Math.max(0, Math.min(100, alpha));
         maxCount = Math.max(1, max);
         textSizePx = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, sizeSp,
                 getResources().getDisplayMetrics());
-        fillPaint.setTextSize(textSizePx);
-        strokePaint.setTextSize(textSizePx);
-        strokePaint.setStrokeWidth(Math.max(2f, textSizePx * 0.08f));
-        bgFill.setTextSize(textSizePx);
-        bgStroke.setTextSize(textSizePx);
-        bgStroke.setStrokeWidth(Math.max(2f, textSizePx * 0.08f));
-        bgStroke.setColor(Color.BLACK);
         // 字号变了，旧贴图全部作废
-        active.clear();
+        clearActive();
         dropCache();
         recomputeRows();
         invalidate();
@@ -161,30 +188,58 @@ public class DanmakuView extends View {
         return enabled;
     }
 
-    /** 载入弹幕（按时间升序） */
+    /** 载入弹幕（按时间升序）；窗口内同文弹幕合并成一条并标注 ×N，避免重复句占满同屏名额 */
     public void setData(List<Danmaku.Item> items) {
+        clearActive();
         all.clear();
-        if (items != null) all.addAll(items);
-        active.clear();
+        if (items != null) all.addAll(Danmaku.mergeDuplicates(items, MERGE_WINDOW_MS));
         nextIndex = 0;
         lastPos = -1;
         invalidate();
+    }
+
+    /**
+     * 增量追加一个已加载的分段弹幕（分段懒加载用）。
+     * 不打断当前正在上屏的弹幕、不清缓存，只重排列表并把 nextIndex 游标校正到 lastPos 之后。
+     */
+    public void appendSegmentData(List<Danmaku.Item> segmentItems) {
+        if (segmentItems == null || segmentItems.isEmpty()) return;
+        List<Danmaku.Item> baseSnapshot = new ArrayList<>(all);
+        List<Danmaku.Item> merged = Danmaku.mergeDuplicates(segmentItems, MERGE_WINDOW_MS);
+        List<Danmaku.Item> combined = Danmaku.mergeSortedItems(baseSnapshot, merged);
+        all.clear();
+        all.addAll(combined);
+        // 已播放过的（timeMs <= lastPos）直接跳过，避免增量插入后从当前进度批量补出过期弹幕
+        nextIndex = lastPos >= 0 ? lowerBound(lastPos + 1L) : 0;
+    }
+
+    /** 批量追加直播弹幕（主线程合批调用，减少频繁列表边界检查） */
+    public void addItemsBatch(List<Danmaku.Item> items) {
+        if (items == null || items.isEmpty()) return;
+        for (Danmaku.Item it : items) {
+            if (it != null && it.text != null && !it.text.isEmpty()) all.add(it);
+        }
+        trimOverflow();
+    }
+
+    private void trimOverflow() {
+        if (all.size() > 3000) {
+            int cut = Math.min(1000, all.size());
+            all.subList(0, cut).clear();
+            nextIndex = Math.max(0, nextIndex - cut);
+        }
     }
 
     /** 直播模式：实时追加一条弹幕（时间轴用外部喂进来的时钟） */
     public void addItem(Danmaku.Item it) {
         if (it == null || it.text == null || it.text.isEmpty()) return;
         all.add(it);
-        if (all.size() > 3000) {
-            // 只保留最近的，避免长时间直播越积越多
-            all.subList(0, 1000).clear();
-            nextIndex = Math.max(0, nextIndex - 1000);
-        }
+        trimOverflow();
     }
 
     public void clear() {
         all.clear();
-        active.clear();
+        clearActive();
         nextIndex = 0;
         lastPos = -1;
         invalidate();
@@ -204,7 +259,7 @@ public class DanmakuView extends View {
             // 关着弹幕时不要推进 lastPos：否则重新打开时 seek=false，
             // 关闭期间积压的弹幕（nextIndex 还停在关闭前）会一次性全刷出来
             if (!active.isEmpty()) {
-                active.clear();
+                clearActive();
                 invalidate();
             }
             lastPos = -1;
@@ -212,7 +267,7 @@ public class DanmakuView extends View {
         }
         if (all.isEmpty() || getWidth() <= 0 || getHeight() <= 0) {
             if (!active.isEmpty()) {
-                active.clear();
+                clearActive();
                 invalidate();
             }
             lastPos = pos;
@@ -223,7 +278,7 @@ public class DanmakuView extends View {
         // 快进 / 快退都不该把跳过的弹幕一次性补上（尤其固定弹幕会刷一屏）
         boolean seek = lastPos < 0 || Math.abs(pos - lastPos) > SEEK_MS;
         if (seek) {
-            active.clear();
+            clearActive();
             // lowerBound 取第一条 timeMs >= pos 的弹幕，跳过的全部丢弃
             nextIndex = lowerBound(pos);
             java.util.Arrays.fill(rowFreeAt, 0L);
@@ -240,10 +295,10 @@ public class DanmakuView extends View {
             if (spawn(it, pos)) changed = true;
         }
 
-        // 清理：已经滚出屏幕 / 停留结束的
+        // 清理：已经滚出屏幕 / 停留结束的（同步释放贴图引用，未被缓存者立即 recycle）
         for (int i = active.size() - 1; i >= 0; i--) {
             if (isDone(active.get(i), pos)) {
-                active.remove(i);
+                releaseActiveRef(active.remove(i).ref);
                 changed = true;
             }
         }
@@ -252,8 +307,10 @@ public class DanmakuView extends View {
         prefetch(pos);
     }
 
-    /** 提前把接下来要上屏的弹幕渲染好，上屏时直接命中缓存，不卡 UI 线程 */
+    /** 提前把接下来要上屏的弹幕渲染好，上屏时直接命中缓存，不卡 UI 线程（在 UI 线程调用） */
     private void prefetch(long pos) {
+        final RenderSpec spec = new RenderSpec(getWidth(), textSizePx);
+        final int epoch = cacheEpoch;
         int done = 0;
         for (int i = nextIndex; i < all.size() && done < PREFETCH_MAX; i++) {
             Danmaku.Item it = all.get(i);
@@ -263,15 +320,13 @@ public class DanmakuView extends View {
             final int color;
             final String key;
             try {
-                text = it.text;
+                text = displayText(it);
                 color = it.color;
-                key = keyOf(text, color);
+                key = keyOf(text, color, spec);
             } catch (Exception e) {
                 continue;
             }
-            Bitmap hit = cache.get(key);
-            if (hit != null && !hit.isRecycled()) continue;
-            final int epoch = cacheEpoch;
+            if (inCacheFresh(key)) continue;
             final String queueKey = epoch + "|" + key;
             if (!queued.add(queueKey)) continue;
             done++;
@@ -279,11 +334,13 @@ public class DanmakuView extends View {
                 prefetcher.execute(new Runnable() {
                     @Override
                     public void run() {
+                        RefBmp rb = null;
                         try {
-                            rasterize(text, color, bgFill, bgStroke, epoch);
+                            rb = rasterize(text, color, spec, epoch);
                         } catch (Throwable ignored) {
                             // 预渲染失败无所谓，上屏时会同步补画
                         } finally {
+                            if (rb != null) releaseActiveRef(rb);   // 预渲染只预热缓存，不持有上屏引用
                             queued.remove(queueKey);
                         }
                     }
@@ -308,14 +365,17 @@ public class DanmakuView extends View {
     private boolean spawn(Danmaku.Item it, long pos) {
         int row = pickRow(pos, it.mode == 4);
         if (row < 0) return false;            // 没有空行，丢弃
-        Bitmap bmp = rasterize(it.text, it.color, fillPaint, strokePaint);
-        if (bmp == null) return false;
+        RenderSpec spec = new RenderSpec(getWidth(), textSizePx);
+        RefBmp rb = rasterize(displayText(it), it.color, spec, cacheEpoch);
+        if (rb == null) return false;
+        Bitmap bmp = rb.bmp;
 
         Active a = new Active();
         a.item = it;
+        a.ref = rb;                            // 持有 activeRefs=1，直到本 Active 被移除时释放
         a.startPos = pos;
         a.bmp = bmp;
-        a.padLeft = Math.max(2, (int) Math.ceil(strokePaint.getStrokeWidth()));
+        a.padLeft = Math.max(2, (int) Math.ceil(baseStrokeWidthPx(spec.textSizePx)));
         a.width = bmp.getWidth() - a.padLeft * 2;
         a.fixed = it.mode == 4 || it.mode == 5;
         a.row = row;
@@ -332,33 +392,49 @@ public class DanmakuView extends View {
     /**
      * 把一条弹幕（描边 + 填充）渲染成贴图并缓存。
      * 命中缓存时几乎零成本，重复内容（常见短句）能显著复用。
-     * UI 线程用 fillPaint/strokePaint，预渲染线程用 bgFill/bgStroke，
-     * 两套画笔互不干扰（Paint 不是线程安全的）。
+     * 所有绘制画笔均为方法内新建的局部对象，样式只由不可变 RenderSpec 决定，UI 与后台预渲染完全解耦。
      */
-    private String keyOf(String text, int color) {
-        return getWidth() + "|" + (int) textSizePx + "|" + (color & 0xFFFFFF) + "|" + text;
+    private static String displayText(Danmaku.Item it) {
+        return it.repeat > 1 ? (it.text + " ×" + it.repeat) : it.text;
     }
 
-    private Bitmap rasterize(String text, int color, Paint fp, Paint sp) {
-        return rasterize(text, color, fp, sp, cacheEpoch);
+    private static float baseStrokeWidthPx(float sizePx) {
+        return Math.max(2f, sizePx * 0.08f);
     }
 
-    private Bitmap rasterize(String text, int color, Paint fp, Paint sp, int epoch) {
+    private static String keyOf(String text, int color, RenderSpec spec) {
+        return spec.viewWidth + "|" + (int) spec.textSizePx + "|" + (color & 0xFFFFFF) + "|" + text;
+    }
+
+    /**
+     * 返回一个持有 activeRefs=1 的贴图（命中缓存时递增引用），调用方用完负责 releaseActiveRef。
+     * 返回 null 表示因 OOM 或缓存过期未生成。
+     */
+    private RefBmp rasterize(String text, int color, RenderSpec spec, int epoch) {
+        String key = keyOf(text, color, spec);
+        synchronized (cacheLock) {
+            RefBmp hit = cache.get(key);
+            if (hit != null && !hit.bmp.isRecycled()) {
+                hit.activeRefs++;
+                return hit;
+            }
+        }
         if (epoch != cacheEpoch) return null;
-        String key = keyOf(text, color);
-        Bitmap hit = cache.get(key);
-        if (hit != null && !hit.isRecycled()) return hit;
 
-        // 每帧共用的画笔不能改，复制两份：超长弹幕自动缩字号，保证整句都画得下
-        TextPaint f = new TextPaint(fp);
-        Paint st = new Paint(sp);
+        // 每次用全新的局部画笔：不存在任何跨线程共享的 Paint 读写
+        TextPaint f = new TextPaint(Paint.ANTI_ALIAS_FLAG);
+        Paint st = new Paint(Paint.ANTI_ALIAS_FLAG);
+        st.setStyle(Paint.Style.STROKE);
+        float size = spec.textSizePx;
+        f.setTextSize(size);
+        st.setTextSize(size);
+        st.setStrokeWidth(baseStrokeWidthPx(size));
         // 上限取「屏幕宽 - 边距」，超长弹幕按屏宽缩字号，整句都放得下
-        float maxW = Math.min(BMP_MAX_W - 24f, getWidth() - 32f);
+        float maxW = Math.min(BMP_MAX_W - 24f, spec.viewWidth - 32f);
         if (maxW < 200f) maxW = 200f;
         float tw = f.measureText(text);
-        float size = textSizePx;
         if (tw > maxW) {
-            size = Math.max(textSizePx * 0.6f, textSizePx * (maxW / tw));
+            size = Math.max(size * 0.6f, size * (maxW / tw));
             f.setTextSize(size);
             st.setTextSize(size);
             st.setStrokeWidth(Math.max(1.5f, size * 0.08f));
@@ -378,7 +454,7 @@ public class DanmakuView extends View {
         try {
             bmp = Bitmap.createBitmap(bw, bh, Bitmap.Config.ARGB_8888);
         } catch (OutOfMemoryError e) {
-            return null;                       // 记忆紧张就丢掉这条，不影响播放
+            return null;                       // 内存紧张就丢掉这条，不影响播放
         }
         Canvas c = new Canvas(bmp);
         Paint.FontMetrics fm = f.getFontMetrics();
@@ -388,27 +464,67 @@ public class DanmakuView extends View {
         // 先描黑边再填色，白色弹幕在亮画面上也能看清
         c.drawText(text, pad, baseline, st);
         c.drawText(text, pad, baseline, f);
-        // 绘制期间缓存可能被 applySettings / releaseCache / onSizeChanged 清过：
-        // UI 线程调用时 epoch 不会变；预渲染任务过期就丢掉，不写回缓存
-        if (epoch != cacheEpoch) return null;
-        cache.put(key, bmp);
-        return bmp;
+
+        synchronized (cacheLock) {
+            if (epoch != cacheEpoch) {
+                bmp.recycle();                 // 未进缓存、当前线程独占，直接回收像素内存
+                return null;
+            }
+            RefBmp existing = cache.get(key);
+            if (existing != null && !existing.bmp.isRecycled()) {
+                bmp.recycle();                 // 另一线程抢先写入了相同内容，回收自己这张重复贴图
+                existing.activeRefs++;
+                return existing;
+            }
+            RefBmp rb = new RefBmp(bmp);
+            rb.activeRefs = 1;
+            rb.inCache = true;
+            cache.put(key, rb);
+            return rb;
+        }
+    }
+
+    private static void recycleIfFreeLocked(RefBmp r) {
+        if (r != null && !r.inCache && r.activeRefs <= 0 && !r.bmp.isRecycled()) {
+            r.bmp.recycle();
+        }
+    }
+
+    private void releaseActiveRef(RefBmp r) {
+        if (r == null) return;
+        synchronized (cacheLock) {
+            r.activeRefs--;
+            recycleIfFreeLocked(r);
+        }
+    }
+
+    private void clearActive() {
+        for (int i = 0; i < active.size(); i++) releaseActiveRef(active.get(i).ref);
+        active.clear();
+    }
+
+    private boolean inCacheFresh(String key) {
+        synchronized (cacheLock) {
+            RefBmp r = cache.get(key);
+            return r != null && !r.bmp.isRecycled();
+        }
     }
 
     private void dropCache() {
         cacheEpoch++;
-        cache.evictAll();
+        synchronized (cacheLock) {
+            cache.evictAll();
+        }
         queued.clear();
     }
 
     /**
      * 页面不可见时把贴图缓存还给系统。
-     * 单这一项上限就是 16MB；播放页被空间/详情页压在下面时不清，
-     * 叠两三层播放页就能把 2GB 盒子的堆吃穿。
-     * 缓存淘汰不 recycle（正在上屏的 Active 还引用着），所以这里安全。
+     * active 已清空（所有上屏引用释放），cache.evictAll 触发 entryRemoved 后所有贴图都会立即 recycle，
+     * 不再等 Dalvik GC / Finalizer 缓慢回收像素 byte[]。
      */
     public void releaseCache() {
-        active.clear();
+        clearActive();
         dropCache();
         lastPos = -1;       // 回来时按当前进度重新对齐，不会把跳过的弹幕一次性补上
         if (rowFreeAt != null) java.util.Arrays.fill(rowFreeAt, 0L);
@@ -487,6 +603,7 @@ public class DanmakuView extends View {
     @Override
     protected void onDetachedFromWindow() {
         super.onDetachedFromWindow();
+        clearActive();
         dropCache();
         prefetcher.shutdownNow();
     }

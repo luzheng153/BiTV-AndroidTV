@@ -10,6 +10,7 @@ import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.View;
 import android.widget.TextView;
+import android.widget.Toast;
 
 import androidx.annotation.Nullable;
 import androidx.appcompat.app.AppCompatActivity;
@@ -67,7 +68,10 @@ public class PlayerActivity extends AppCompatActivity {
     private PlaylistController playlist;
     private PlayerKeyDispatcher keyDispatcher;
     private PlayerTouchController touch;
+    private PlayerMediaSession mediaSession;
+    private long lastMediaSessionSyncAt;
     private PlayerSettingsController settings;
+    private SleepTimerController sleepTimer;
 
     private PlayerPlaybackEngine engine;
     private PlayerPlaybackBridge playbackBridge;
@@ -196,12 +200,39 @@ public class PlayerActivity extends AppCompatActivity {
         contentBridge.attach(playlist, engine, overlay, danmaku, historyReporter);
         keyDispatcher = new PlayerKeyDispatcher(inputBridge, overlay, playlist,
                 keySeek, historyReporter);
+        sleepTimer = new SleepTimerController(new SleepTimerController.Host() {
+            @Override
+            public boolean isAlive() {
+                return !session.destroyed && !isFinishing() && !isDestroyed();
+            }
+
+            @Override
+            public boolean isForeground() {
+                return session.foreground;
+            }
+
+            @Override
+            public void showHud(String text) {
+                if (overlay != null) overlay.showHud(text);
+            }
+
+            @Override
+            public void onSleepTimerExpired() {
+                if (session.destroyed) return;
+                historyReporter.flushAndStop();
+                Toast.makeText(PlayerActivity.this, "睡眠定时已到，已退出播放", Toast.LENGTH_LONG).show();
+                finish();
+                Anim.close(PlayerActivity.this, Anim.NONE);
+            }
+        });
+        sleepTimer.start();
         settings = new PlayerSettingsController(this,
-                new PlayerSettingsBridge(session, engine, overlay, danmaku, subtitles, contentBridge));
+                new PlayerSettingsBridge(session, engine, overlay, danmaku, subtitles, contentBridge, sleepTimer));
         diagnostics = new PlayerDiagnostics(session, handler);
         PlaybackStats.recordSession();
 
         playbackBridge.initPlayer();
+        mediaSession = new PlayerMediaSession(this, session, overlay);
         touch = new PlayerTouchController(this, inputBridge);
         contentBridge.applyAspect();
         // 网络切换（Wi-Fi/有线切换、断网恢复）：清 DNS/连接池/CDN 优选与预取缓存，正在播则按当前进度重取流
@@ -240,6 +271,13 @@ public class PlayerActivity extends AppCompatActivity {
                 actualPos, keySeek.isActive(), keySeek.getPreviewPosition(),
                 touch.isTouchSeeking(), touch.getTouchSeekMs());
         playbackBridge.tick(actualPos);
+        if (mediaSession != null) {
+            long now = android.os.SystemClock.elapsedRealtime();
+            if (now - lastMediaSessionSyncAt >= 500L) {
+                lastMediaSessionSyncAt = now;
+                mediaSession.sync(session.isLive());
+            }
+        }
     }
 
     // ================= 触摸 / 鼠标 =================
@@ -306,13 +344,14 @@ public class PlayerActivity extends AppCompatActivity {
         engine.markNeedReloadOnResume();
         keySeek.cancel();
         playlist.stopAutoNext();
+        if (sleepTimer != null) sleepTimer.onPause();
         // 触摸手势的延时任务（单击判定 / 长按判定）别在后台偷偷放出来
         touch.onPause();
-        // 切后台 / 退出前把进度写进历史记录
-        historyReporter.reportProgress();
-        historyReporter.stop();
+        // 切后台 / 退出前把进度写进历史记录（flush 入队后不再被立即 discard）
+        historyReporter.flushAndStop();
         danmaku.stopLoop();
         if (session.player != null) session.player.setPlayWhenReady(false);
+        if (mediaSession != null) mediaSession.sync(session.isLive());
         danmaku.stopLive();
     }
 
@@ -324,7 +363,7 @@ public class PlayerActivity extends AppCompatActivity {
         // 新页面起播会 MediaCodec 初始化失败（error 0xfffffff4 = 资源不足）。
         // 这里 stop() 把解码器还回去，回到本页时再原地续播。
         // 直播以前漏了这一段：退到后台一直攥着解码器，回来还是静止画面
-        danmaku.releaseCache();   // 16MB 贴图先还给系统
+        danmaku.releaseCache();   // 弹幕贴图缓存先释放
         if (session.player == null) return;
         // 注意：下面 stop() 的 STATE_IDLE 回调是异步的，状态要等回到主线程才变；
         // 这里先把 prepared 置回 false，避免回到本页前那几条迟到的 STATE_READY 又把
@@ -348,6 +387,8 @@ public class PlayerActivity extends AppCompatActivity {
         }
         session.player.setPlayWhenReady(false);
         session.player.stop();
+        // 解码器已主动释放：之后进程被 LMK 回收属于正常后台回收而非解码崩溃，清掉标记避免下次启动误降级 AVC
+        Sp.putSyncAsync("playing", "");
         com.dsfish.bilitv.AppLog.i("BiliTV", "onStop: release codec, resumePos="
                 + session.resumePosMs + " reload=见引擎");
     }
@@ -362,6 +403,7 @@ public class PlayerActivity extends AppCompatActivity {
         if (session.isLive() && session.player != null && session.prepared) {
             danmaku.startLive();
         }
+        if (sleepTimer != null) sleepTimer.onResume();
         // 回来一律走 load()：onStop 已经放了硬解并 player.stop()，旧会话不能直接
         // seekTo + prepare 接着用（那是在已 stop 的会话上重播，状态回调还没回来时更不可靠）。
         // 断点在 onStop 时已经挪进 pendingSeekMs，load() 成功起播后会自动跳回去。
@@ -385,7 +427,7 @@ public class PlayerActivity extends AppCompatActivity {
     protected void onDestroy() {
         session.destroyed = true;
         // 正常退出：撤掉「异常退出」标记（真崩了走不到这里，标记留给下次启动判断）
-        Sp.putSync("playing", "");
+        Sp.putSyncAsync("playing", "");
         danmaku.releaseCache();
         historyReporter.stop();
         danmaku.stopLoop();
@@ -398,10 +440,15 @@ public class PlayerActivity extends AppCompatActivity {
         inputBridge.destroy();
         if (subtitles != null) subtitles.destroy();
         engine.destroy();
+        if (sleepTimer != null) sleepTimer.destroy();
         keySeek.cancel();
         handler.removeCallbacksAndMessages(null);
         // v3.2.1：触摸延时任务以前漏清 —— 页面销毁后 tapRunnable 仍可能触发
         if (touch != null) touch.destroy();
+        if (mediaSession != null) {
+            mediaSession.release();
+            mediaSession = null;
+        }
         if (session.player != null) {
             session.player.release();
             session.player = null;

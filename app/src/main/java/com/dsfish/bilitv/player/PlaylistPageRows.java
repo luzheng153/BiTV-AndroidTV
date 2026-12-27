@@ -105,8 +105,10 @@ final class PlaylistPageRows {
             TextView row = new TextView(activity);
             row.setTag(cur ? Boolean.TRUE : null);
             row.setSelected(cur);
+            // Android 6 盒子字体里 ▶ 常缺字形显示成方框：靠粉色背景 + 加粗区分当前集，文字干净对齐
+            row.setTypeface(null, cur ? android.graphics.Typeface.BOLD : android.graphics.Typeface.NORMAL);
             SpannableStringBuilder sb = new SpannableStringBuilder();
-            sb.append(cur ? "▶ " : "   ").append(name);
+            sb.append(name);
             if (!sub.isEmpty()) {
                 int st = sb.length();
                 sb.append("   ").append(sub);

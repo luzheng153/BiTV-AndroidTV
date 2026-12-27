@@ -74,6 +74,9 @@ final class PlayerPlaybackEngine implements PlaybackMediaLauncher.Host {
     /** 换清晰度/换编码时要恢复到的位置（-1 = 不需要） */
     private long pendingSeekMs = -1;
 
+    /** 播放中频繁卡顿保护（点播）：滑窗统计真实 rebuffer，排除 seek 后短暂缓冲。 */
+    private final RebufferGuard rebufferGuard = new RebufferGuard();
+
     /** 最近一次 load() 开始时间，用于统计起播耗时 */
     private long loadStartAtMs = 0;
 
@@ -161,6 +164,8 @@ final class PlayerPlaybackEngine implements PlaybackMediaLauncher.Host {
 
     void setQnIndex(int index) {
         quality.setQnIndex(index);
+        // 用户手动选了清晰度：重新允许后续的弱网自动降档
+        rebufferGuard.reset();
     }
 
     boolean hasSessionAudioOverride() {
@@ -246,6 +251,16 @@ final class PlayerPlaybackEngine implements PlaybackMediaLauncher.Host {
         vodSession.resetForNewItem();
         pendingSeekMs = -1;
         quality.resetForNewItem();
+        rebufferGuard.reset();
+    }
+
+    void noteSeekForRebuffer(long nowMs) {
+        rebufferGuard.noteSeek(nowMs);
+    }
+
+    boolean onRebufferEnd(long startMs, long endMs) {
+        if (host.isLive()) return false;
+        return rebufferGuard.onRebufferEnd(startMs, endMs);
     }
 
     /** 起播 READY 后恢复到换档/切后台前的位置。 */

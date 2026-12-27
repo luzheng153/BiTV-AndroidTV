@@ -153,34 +153,65 @@ public class CardAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
             .placeholder(R.drawable.bg_card)
             .error(R.drawable.bg_card);
 
-    /** 字体是否支持该字符的缓存，避免每条标题重复测量 */
-    private static final java.util.HashMap<Character, Boolean> GLYPH_OK = new java.util.HashMap<>();
+    /** 字体是否支持该字符：0=未知 1=支持 2=不支持。byte[] 直接按下标读，避免 HashMap<Character> 每次装箱。 */
+    private static final byte[] GLYPH_STATE = new byte[65536];
     private static android.text.TextPaint glyphPaint;
 
     private static boolean hasGlyph(char c) {
-        Boolean ok = GLYPH_OK.get(c);
-        if (ok != null) return ok;
-        if (glyphPaint == null) {
-            glyphPaint = new android.text.TextPaint();
-            glyphPaint.setTextSize(24);
+        synchronized (GLYPH_STATE) {
+            byte cached = GLYPH_STATE[c];
+            if (cached == 1) return true;
+            if (cached == 2) return false;
+            if (glyphPaint == null) {
+                glyphPaint = new android.text.TextPaint();
+                glyphPaint.setTextSize(24);
+            }
+            boolean r;
+            try {
+                r = glyphPaint.hasGlyph(String.valueOf(c));
+            } catch (Throwable t) {
+                r = true;   // 异常时不误删
+            }
+            GLYPH_STATE[c] = (byte) (r ? 1 : 2);
+            return r;
         }
-        boolean r;
-        try {
-            r = glyphPaint.hasGlyph(String.valueOf(c));
-        } catch (Throwable t) {
-            r = true;   // 异常时不误删
-        }
-        GLYPH_OK.put(c, r);
-        return r;
     }
+
+    interface GlyphLookup {
+        boolean ok(char c);
+    }
+
+    /** 已清洗字符串缓存（800 条上限）：滚动回已绑定过的卡片时不再逐字符扫描和分配 StringBuilder。 */
+    private static final android.util.LruCache<String, String> CLEAN_CACHE =
+            new android.util.LruCache<String, String>(800) {
+                @Override
+                protected int sizeOf(String key, String value) {
+                    return 1;
+                }
+            };
 
     /**
      * 清理字体显示不出来的字符（emoji、生僻符号、零宽字符等），
      * 否则 Android 6 的中文字体会把它们渲染成方框。
      */
     static String clean(String s) {
-        if (TextUtils.isEmpty(s)) return "";
-        StringBuilder sb = new StringBuilder();
+        if (s == null || s.isEmpty()) return "";
+        String hit = CLEAN_CACHE.get(s);
+        if (hit != null) return hit;
+        String out = cleanFiltered(s, new GlyphLookup() {
+            @Override
+            public boolean ok(char c) {
+                return hasGlyph(c);
+            }
+        });
+        CLEAN_CACHE.put(s, out);
+        return out;
+    }
+
+    /** 纯 Java 清洗逻辑（不依赖 TextUtils/TextPaint，供 JVM 单测直接验证）。 */
+    static String cleanFiltered(String s, GlyphLookup lookup) {
+        if (s == null || s.isEmpty()) return "";
+        StringBuilder sb = new StringBuilder(s.length());
         for (int i = 0; i < s.length(); i++) {
             char c = s.charAt(i);
             if (Character.isSurrogate(c)) continue;                 // emoji
@@ -188,11 +219,22 @@ public class CardAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
             if (c >= 0x200B && c <= 0x200F) continue;               // 零宽字符
             if (c >= 0xFE00 && c <= 0xFE0F) continue;               // 变体选择符
             if (c == 0xFEFF || c == 0xFFFD) continue;
-            if (c > 0x7F && !hasGlyph(c)) continue;                 // 字体不支持 → 丢弃
+            if (c > 0x7F && lookup != null && !lookup.ok(c)) continue;
             sb.append(c);
         }
         return sb.toString().trim();
     }
+
+    private static final Object TIME_TEXT_LOCK = new Object();
+    private static long timeTextMinute = Long.MIN_VALUE;
+    private static final java.util.HashMap<Long, String> WATCH_TEXT_CACHE = new java.util.HashMap<>();
+    private static final java.util.HashMap<Long, String> PUB_TEXT_CACHE = new java.util.HashMap<>();
+    private static final ThreadLocal<java.util.Calendar[]> CALS = new ThreadLocal<java.util.Calendar[]>() {
+        @Override
+        protected java.util.Calendar[] initialValue() {
+            return new java.util.Calendar[]{java.util.Calendar.getInstance(), java.util.Calendar.getInstance()};
+        }
+    };
 
     static void loadImage(Context c, ImageView iv, String url) {
         if (c == null || iv == null) return;
@@ -210,8 +252,26 @@ public class CardAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
      */
     static String watchTimeText(long sec) {
         if (sec <= 0) return "";
-        java.util.Calendar now = java.util.Calendar.getInstance();
-        java.util.Calendar t = java.util.Calendar.getInstance();
+        long bucket = System.currentTimeMillis() / 60_000L;
+        synchronized (TIME_TEXT_LOCK) {
+            if (bucket != timeTextMinute) {
+                timeTextMinute = bucket;
+                WATCH_TEXT_CACHE.clear();
+                PUB_TEXT_CACHE.clear();
+            }
+            String hit = WATCH_TEXT_CACHE.get(sec);
+            if (hit != null) return hit;
+            String out = watchTimeTextUncached(sec, bucket);
+            WATCH_TEXT_CACHE.put(sec, out);
+            return out;
+        }
+    }
+
+    private static String watchTimeTextUncached(long sec, long bucketMin) {
+        java.util.Calendar[] pair = CALS.get();
+        java.util.Calendar now = pair[0];
+        java.util.Calendar t = pair[1];
+        now.setTimeInMillis(bucketMin * 60_000L);
         t.setTimeInMillis(sec * 1000L);
         String hm = String.format(java.util.Locale.US, "%02d:%02d",
                 t.get(java.util.Calendar.HOUR_OF_DAY), t.get(java.util.Calendar.MINUTE));
@@ -220,10 +280,10 @@ public class CardAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
                 && now.get(java.util.Calendar.DAY_OF_YEAR) == t.get(java.util.Calendar.DAY_OF_YEAR)) {
             return "今天 " + hm;
         }
-        java.util.Calendar y = (java.util.Calendar) now.clone();
-        y.add(java.util.Calendar.DAY_OF_YEAR, -1);
+        now.add(java.util.Calendar.DAY_OF_YEAR, -1);
         if (sameYear
-                && y.get(java.util.Calendar.DAY_OF_YEAR) == t.get(java.util.Calendar.DAY_OF_YEAR)) {
+                && now.get(java.util.Calendar.YEAR) == t.get(java.util.Calendar.YEAR)
+                && now.get(java.util.Calendar.DAY_OF_YEAR) == t.get(java.util.Calendar.DAY_OF_YEAR)) {
             return "昨天 " + hm;
         }
         int m = t.get(java.util.Calendar.MONTH) + 1;
@@ -240,22 +300,42 @@ public class CardAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
      */
     static String pubTimeText(long sec) {
         if (sec <= 0) return "";
-        long days = (System.currentTimeMillis() - sec * 1000L) / 86400000L;
+        long bucket = System.currentTimeMillis() / 60_000L;
+        synchronized (TIME_TEXT_LOCK) {
+            if (bucket != timeTextMinute) {
+                timeTextMinute = bucket;
+                WATCH_TEXT_CACHE.clear();
+                PUB_TEXT_CACHE.clear();
+            }
+            String hit = PUB_TEXT_CACHE.get(sec);
+            if (hit != null) return hit;
+            String out = pubTimeTextUncached(sec, bucket);
+            PUB_TEXT_CACHE.put(sec, out);
+            return out;
+        }
+    }
+
+    private static String pubTimeTextUncached(long sec, long bucketMin) {
+        long days = (bucketMin * 60_000L - sec * 1000L) / 86400000L;
         if (days < 0) days = 0;
         if (days <= 3) {
-            String hm = new java.text.SimpleDateFormat("HH:mm", java.util.Locale.US)
-                    .format(new java.util.Date(sec * 1000L));
+            java.util.Calendar c = CALS.get()[0];
+            c.setTimeInMillis(sec * 1000L);
+            String hm = String.format(java.util.Locale.US, "%02d:%02d",
+                    c.get(java.util.Calendar.HOUR_OF_DAY), c.get(java.util.Calendar.MINUTE));
             if (days == 0) return "今天 " + hm;
             if (days == 1) return "昨天 " + hm;
             return days + "天前";
         }
-        // 超过 3 天：今年只写 月-日，跨年写 年-月-日
-        java.util.Calendar t = java.util.Calendar.getInstance();
+        java.util.Calendar[] pair = CALS.get();
+        java.util.Calendar t = pair[0];
         t.setTimeInMillis(sec * 1000L);
         int m = t.get(java.util.Calendar.MONTH) + 1;
         int d = t.get(java.util.Calendar.DAY_OF_MONTH);
         int y = t.get(java.util.Calendar.YEAR);
-        int thisYear = java.util.Calendar.getInstance().get(java.util.Calendar.YEAR);
+        java.util.Calendar now = pair[1];
+        now.setTimeInMillis(bucketMin * 60_000L);
+        int thisYear = now.get(java.util.Calendar.YEAR);
         if (y == thisYear) {
             return String.format(java.util.Locale.US, "%02d-%02d", m, d);
         }

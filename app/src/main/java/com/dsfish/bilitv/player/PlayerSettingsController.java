@@ -14,7 +14,9 @@ import com.dsfish.bilitv.api.BiliApi;
 import com.dsfish.bilitv.ui.OptionPanel;
 import com.dsfish.bilitv.util.AspectSettings;
 import com.dsfish.bilitv.util.DmSettings;
+import com.dsfish.bilitv.util.PlaySettings;
 import com.dsfish.bilitv.util.PlaybackSpeed;
+import com.dsfish.bilitv.util.SleepTimerSettings;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -48,6 +50,16 @@ final class PlayerSettingsController {
         void applyDanmakuSettings();
 
         void applyPlaybackSpeed(int index);
+
+        void applySubtitleAppearance();
+
+        int getPlayMode();
+
+        void setPlayMode(int mode);
+
+        int getSleepTimerIndex();
+
+        void applySleepTimerMinutes(int minutes);
 
         List<String> getSubtitleLabels();
 
@@ -124,18 +136,32 @@ final class PlayerSettingsController {
         panel.addNote("自适应完整显示留黑边；裁剪铺满保持比例但会切掉边缘。");
 
         final OptionPanel.Group gSpeed;
+        final OptionPanel.Group gMode;
         final OptionPanel.Group gSub;
+        final OptionPanel.Group gSubSize;
+        final OptionPanel.Group gSubBottom;
         if (!isLive) {
             gSpeed = panel.addGroup("播放速度",
                     PlaybackSpeed.NAMES, PlaybackSpeed.index());
+            gMode = panel.addGroup("循环播放模式",
+                    PlaySettings.MODE_NAMES, host.getPlayMode());
             List<String> subLabels = host.getSubtitleLabels();
             if (subLabels == null || subLabels.isEmpty()) subLabels = new ArrayList<>();
             gSub = panel.addGroup("字幕",
                     subLabels.toArray(new String[0]), host.getSubtitleSelection());
-            panel.addNote("倍速立即生效；字幕来自 B 站 CC / AI 字幕，未登录或视频没有字幕时列表可能只有「关闭 / 自动」。");
+            gSubSize = panel.addGroup("字幕字号",
+                    com.dsfish.bilitv.util.SubtitleSettings.SIZE_NAMES,
+                    com.dsfish.bilitv.util.SubtitleSettings.sizeIndex());
+            gSubBottom = panel.addGroup("字幕高度",
+                    com.dsfish.bilitv.util.SubtitleSettings.BOTTOM_NAMES,
+                    com.dsfish.bilitv.util.SubtitleSettings.bottomIndex());
+            panel.addNote("倍速与字幕立即生效；单集循环立即原地重播；列表循环在最后一集播完回到第 1 集（自动连播关闭时也会接续）。字幕来自 B 站 CC / AI 字幕。");
         } else {
             gSpeed = null;
+            gMode = null;
             gSub = null;
+            gSubSize = null;
+            gSubBottom = null;
         }
 
         final OptionPanel.Group gDmOn = panel.addGroup("弹幕", DmSettings.ON_NAMES, DmSettings.onIndex());
@@ -145,6 +171,12 @@ final class PlayerSettingsController {
         panel.addNote(isLive
                 ? "直播弹幕走实时长连接，直播重载或网络切换后会自动重连。"
                 : "同屏达到上限后，新弹幕直接丢弃，不会排队。");
+
+        final OptionPanel.Group gSleep = panel.addGroup("睡眠定时",
+                SleepTimerSettings.NAMES, host.getSleepTimerIndex());
+        String sleepLeft = SleepTimerSettings.remainingLabel(System.currentTimeMillis());
+        panel.addNote((sleepLeft.isEmpty() ? "" : ("当前睡眠定时：" + sleepLeft + "。\n"))
+                + "睡眠定时切到新档位后按确定生效，跨切集继续计时；到点自动保存进度并退出播放（选「关闭」按确定取消）。");
 
         final AlertDialog dialog = new AlertDialog.Builder(context)
                 .setTitle("播放设置")
@@ -156,9 +188,13 @@ final class PlayerSettingsController {
                                 gCodec.selected() == 0 ? 12 : 7,
                                 gAspect.selected(),
                                 gSpeed == null ? -1 : gSpeed.selected(),
+                                gMode == null ? -1 : gMode.selected(),
                                 gSub == null ? -1 : gSub.selected(),
+                                gSubSize == null ? -1 : gSubSize.selected(),
+                                gSubBottom == null ? -1 : gSubBottom.selected(),
                                 gDmOn.selected(), gDmSize.selected(),
-                                gDmAlpha.selected(), gDmMax.selected());
+                                gDmAlpha.selected(), gDmMax.selected(),
+                                gSleep.selected());
                     }
                 })
                 .setNegativeButton("取消", null)
@@ -217,8 +253,8 @@ final class PlayerSettingsController {
 
     /** 设置面板点「确定」后生效 */
     private void applySettings(int qn, int codec, int aspect,
-                               int speedIdx, int subSel,
-                               int dmOn, int dmSize, int dmAlpha, int dmMax) {
+                               int speedIdx, int modeIdx, int subSel, int subSizeIdx, int subBottomIdx,
+                               int dmOn, int dmSize, int dmAlpha, int dmMax, int sleepIdx) {
         final boolean isLive = host.isLive();
         boolean needReload = false;
 
@@ -228,17 +264,34 @@ final class PlayerSettingsController {
             host.applyAspect();
         }
 
-        // 倍速 / 字幕：立即生效，不用重新加载
+        // 倍速 / 字幕 / 循环模式：立即生效，不用重新加载
         boolean speedChanged = false;
         if (!isLive && speedIdx >= 0 && speedIdx != PlaybackSpeed.index()) {
             PlaybackSpeed.save(speedIdx);
             host.applyPlaybackSpeed(speedIdx);
             speedChanged = true;
         }
+        boolean modeChanged = false;
+        if (!isLive && modeIdx >= 0 && modeIdx != host.getPlayMode()) {
+            host.setPlayMode(modeIdx);
+            modeChanged = true;
+        }
+        boolean sleepChanged = sleepIdx >= 0 && sleepIdx != host.getSleepTimerIndex();
+        if (sleepChanged) {
+            host.applySleepTimerMinutes(SleepTimerSettings.minutesAt(sleepIdx));
+        }
         boolean subChanged = false;
         if (!isLive && subSel >= 0 && subSel != host.getSubtitleSelection()) {
             host.setSubtitleSelection(subSel);
             subChanged = true;
+        }
+        boolean subLookChanged = false;
+        if (!isLive && subSizeIdx >= 0 && subBottomIdx >= 0
+                && (subSizeIdx != com.dsfish.bilitv.util.SubtitleSettings.sizeIndex()
+                    || subBottomIdx != com.dsfish.bilitv.util.SubtitleSettings.bottomIndex())) {
+            com.dsfish.bilitv.util.SubtitleSettings.save(subSizeIdx, subBottomIdx);
+            host.applySubtitleAppearance();
+            subLookChanged = true;
         }
 
         // 弹幕设置：立即生效，不用重新加载
@@ -278,6 +331,7 @@ final class PlayerSettingsController {
                     : BiliApi.qnName(qn);
             host.showHud("已应用：" + qnName + (codec == 12 ? " · HEVC" : " · AVC")
                     + (speedChanged ? " · 倍速 " + PlaybackSpeed.summary() : "")
+                    + (modeChanged ? " · " + PlaySettings.playModeSummary() : "")
                     + (subChanged ? " · 字幕已切换" : "")
                     + " · " + DmSettings.summary());
             if (host.hasPlayer()) {
@@ -289,13 +343,22 @@ final class PlayerSettingsController {
             }
             host.load();
         } else {
-            if (speedChanged || subChanged) {
-                host.showHud((speedChanged ? "倍速 " + PlaybackSpeed.summary() : "")
-                        + (speedChanged && subChanged ? " · " : "")
-                        + (subChanged ? "字幕已切换" : ""));
-            } else {
+            StringBuilder msg = new StringBuilder();
+            if (speedChanged) msg.append("倍速 ").append(PlaybackSpeed.summary());
+            if (modeChanged) appendPart(msg, PlaySettings.playModeSummary());
+            if (subChanged) appendPart(msg, "字幕已切换");
+            if (subLookChanged) appendPart(msg, com.dsfish.bilitv.util.SubtitleSettings.summary());
+            // 睡眠定时设置后 controller 已经弹了对应 HUD（未变化时 sleepChanged=false 不覆盖）
+            if (msg.length() > 0 && !sleepChanged) {
+                host.showHud(msg.toString());
+            } else if (msg.length() == 0 && !sleepChanged) {
                 host.showHud(DmSettings.summary());
             }
         }
+    }
+
+    private static void appendPart(StringBuilder sb, String part) {
+        if (sb.length() > 0) sb.append(" · ");
+        sb.append(part);
     }
 }

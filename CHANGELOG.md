@@ -3,10 +3,19 @@
 **BiTV**（旧名 BiliTV）— 小米盒子4 / Android TV 专用 B 站客户端，纯 Java 实现、无广告，为遥控器操作设计。
 
 - 安装：`adb install -r BiTV.apk`，或 U 盘拷进盒子用文件管理器装。覆盖安装会保留登录态。
-- 版本号规则：每次发版 `versionCode` +1，`versionName` 与 GitHub Release 标签一致（如 `v1.8`）。
+- 版本号规则：每次修改 `versionCode` +1（保证 `adb install -r` 覆盖安装），`versionName` 自 `4.3.2` 起每次小数位 +0.01、逢 10 进位（如 `4.3.9 → 4.4.0`）。
 
 | 版本 | versionCode | 日期 | 一句话 |
 |---|---|---|---|
+| v4.3.6 | 60 | 2026-12-27 | 长按左右键快进/快退提速一倍：三档速度由 30/60/120 提高到 60/120/240 秒每秒，按时长封顶同步放宽至 60/120/240 秒每秒（单击仍保持 10 秒）；新增 PlayerKeySeekControllerTest，单测 45 个测试类 / 194 个用例 |
+| v4.3.5 | 59 | 2026-12-27 | 遗留 2 项修复与修后复查：1) seg.so XML 分支强制校验弹幕标准根 `<i>`（支持 BOM/XML 声明/注释，拒绝 `<!DOCTYPE html>`/`<html>`/`<Error>` XML 错误页抛 IOException 走 list.so 回退，杜绝 DOCTYPE 实体风险）；2) 历史收尾去重由布尔 `flushedForCurrentRun` 改为 `LastFlushTracker` 比较 `(aid,cid,ep,sec)` 快照，修复暂停后 seek 再退出不重报新位置（暂停拖动进度同样适用），仍合并同位置重复 flush；修后复查额外修复 `looksLikeXml` 把 protobuf 首 tag `0x0A`（换行符）跳过后将第二字节长度 60（`'<'`）误判为 XML 的边界 bug 并支持 BOM；单测 44 个测试类 / 192 个用例 |
+| v4.3.4 | 58 | 2026-12-27 | 外部审查 5 项核实修复与修后复查：1) 历史收尾改 `flushAndStop`（暂停/退出/播完/睡眠定时/切集保留最后一次进度入队发出），提交时绑定 `(aid,cid,ep,sec)` 不可变快照，仅同片回 0 重播用 `discardAndStop`；2) 弹幕 seg.so protobuf 严格校验（JSON/HTML/截断/非法 wire type 抛 IOException 触发 list.so 回退），预取链允许跨过最多 3 个连续空段；3) DanmakuView 移除共享文字 Paint，后台只用不可变 RenderSpec+局部 Paint，顺带修复预渲染贴图 `bgStroke` 漏设 `STROKE` 导致无黑描边的样式不一致；4) 睡眠定时 `indexAt` 已过期返回 0，首页设置只存待生效档位进播放器（含旧播放页返回栈 onResume）才起算倒计时；5) 播放错误自动降级（杜比/HEVC/清晰度及重试耗尽降档共 4 处）统一 `reloadAtCurrentPosition` 先存进度再 `stopForReload` 重载。修后复查加固超大 tag 截断与旧页 onResume 消费预设；单测 44 个测试类 / 187 个用例 |
+| v4.3.3 | 57 | 2026-12-27 | 暂停时左上角标题、右上角时钟及开播 6 秒操作提示行背景单独改为 `bg_scrim_light`（#59000000，35% 黑 / 65% 透光，原为 70% 黑），减轻画面遮挡；字幕/HUD/卡片角标背景不变 |
+| v4.3.2 | 56 | 2026-12-27 | 新增循环播放模式（顺序/单集循环原地 seek 重播/列表循环回第 1 集）、单集播完自动连播相关推荐开关（默认关，代次+ENDED 双校验）、持久化睡眠定时（15~90 分钟，到期保存进度退出播放）；完整代码复查修复 HistoryCoalescer 切集/重播未清待发送旧进度串新 cid、播完按 OK 停在片尾不重播、播完重播缓冲误计 RebufferGuard、AudioAttributes 用错常量类型（Lint Error）与字幕/UUID locale 大小写隐患；单测 42 个测试类 / 176 个用例 |
+| v4.5 | 55 | 2026-12-27 | 修复播放器 OkHttp HTTP/2 拉流积压数 MB okio.Segment 导致 128MB Java 堆 OOM（媒体流强制 HTTP/1.1，Java 堆 Alloc 从 115~130MB 降到稳定 52~58MB）；点播缓冲字节预算调 24MB（20s/35s 时间阈值）；弹幕贴图缓存降 8MB（实测 Android 6 ART Bitmap 像素在 Java byte[]）；新增搜索联想词防抖直达、字幕字号/高度可调记忆、弱网频繁卡顿自动降一档清晰度（RebufferGuard）、OptionPanel 字形清洗与卡片清洗/时间文案缓存；单测 38 个测试类 / 158 个用例 |
+| v4.4 | 54 | 2026-12-27 | 分段弹幕 seg.so 懒加载当前段+预取下一段（失败自动回退 list.so）并支持增量排序插入不打断上屏；直播弹幕有界队列按帧合批消费（含旧连接迟到回调过滤）；新增原生 MediaSession 状态同步与播放/暂停/跳转外部控制；AppLog 增加 150 条内存环形日志与免权限诊断报告一键导出；修复切第二个视频时分段完成缓存未重置的缺陷；单测 34 个测试类 / 145 个用例 |
+| v4.3 | 53 | 2026-12-27 | 播放器拉流改用共享 OkHttp DataSource（复用连接池与 DNS 缓存、8s/12s 超时快速换源）；DNS IPv4 优先规避盒子 IPv6 假通；ExoPlayer 开启音频焦点与 BecomingNoisy 自动暂停；历史心跳暂停即停且单飞合并防旧进度重放；playing 崩溃标记改后台 commit 消除主线程写盘阻塞；LoadControl 字节预算封顶 40MB 适配 128MB Java 堆；弹幕同文窗口合并 ×N 与贴图引用计数及时回收 native 内存；单测 31 个测试类 / 138 个用例 |
+| v4.2 | 52 | 2026-12-27 | 修复点播换源 URL 被覆盖回主地址与读流中断不换源；番剧/影视整季剧集面板、手动选集与播完自动连播（修复预取缓存键 cid 失配，切集命中预取）；回前台复用未过期播放地址秒恢复；番剧字幕 WBI 签名与 aid 补齐；单段回落修复、双加载圈修复、退后台不误判解码崩溃降级 AVC；单测 27 个测试类 / 128 个用例 |
 | v4.1 | 51 | 2026-12-25 | UP 主空间「取关」按钮未聚焦时改为深灰底色 + 细灰描边；代码审查 7 项修复（空态点击意图、HTTP 取消、Cookie/登录态、错误文案与 WBI -352 重签、充电专属跳过防循环、UP 主空间空态、日志与诊断）；网格按上键逐行回到第 0 行后再回菜单/Tab；25 个测试类 / 118 个单元测试 |
 | v4.0.9 | 49 | 2026-12-24 | UP 主空间新增关注/取关按钮（按账号真实关注状态初始化，点击后立即切换，失败自动回滚并提示）；取消「合集和系列」独立入口，改为顶部横向同级菜单「全部视频投稿 + 该 UP 主全部合集/系列」，并压缩头部与菜单高度让首屏完整显示两行视频卡片；23 个测试类 / 110 个单元测试 |
 | v4.0.8 | 48 | 2026-12-24 | 推荐卡片长按确定键弹出「不感兴趣 / 拉黑UP主ID」，照 PiliPlus / B 站首页反馈与拉黑接口提交，成功后移除卡片并接续焦点；23 个测试类 / 107 个单元测试 |
@@ -51,6 +60,91 @@
 | v1.4 | 5 | 2026-12-13 | 搜索页瘦身 + 历史搜索 |
 | v1.3 | 4 | 2026-12-13 | 播放列表净化 + UP 主直播角标 |
 | v1.2 | 3 | 2026-12-13 | 首个带版本号的版本，设置改分级菜单 |
+
+---
+
+## v4.3.2 — 2026-12-27
+
+> 播放连播与睡眠定时增强 + 完成后完整代码复查版本，`versionCode 56`，`versionName 4.3.2`（应用户要求版本号命名从 4.3.2 起每次 +0.01、逢 10 进位；`versionCode` 继续递增以保证覆盖安装）。包名与 debug 签名不变（SHA-256 `7f5c819b…`），直接覆盖安装并保留登录态。
+
+### 新增功能
+- **循环播放模式**（`PlaySettings` / `EndOfPlaybackPolicy`）：顺序连播（默认，完全保持旧行为）/ 单集循环（播完 `seekTo(0)` 原地重播，不重新取流，明确重置历史心跳并通知 `RebufferGuard` 忽略主动 seek）/ 列表循环（最后一集按自动连播延迟回第 1 集，自动连播关闭时列表循环仍立即接续）。播放中菜单键面板与首页「设置 → 播放」双入口，立即生效并持久化。异步动作统一 post 到 ExoPlayer 回调栈外，并带 `actionGen` 代次与 `isPlaybackEnded()` 双重校验。
+- **单集播完自动连播相关推荐**（`PlaySettings.autoRelated`）：默认关闭不打扰看单片的用户；开启后普通视频单 P 或最后一 P 播完无下一集时自动拉取并播放相关推荐第一条（开启自动连播延迟时先弹「接下来播放」倒计时面板，返回键可取消）；番剧始终走剧集列表不接相关推荐。修复了此前面板显示「接下来播放 · 相关视频」却只会写死「没有下一条了」的断层。
+- **睡眠定时**（`SleepTimerSettings` / `SleepTimerController`）：15 / 30 / 45 / 60 / 90 分钟档位，截止时间戳持久化到 `Sp`（`System.currentTimeMillis()` 墙钟），跨切集、跨 Activity 重建、跨进程重启继续计时；最后 1 分钟与最后 10 秒各提醒一次；到期自动 `reportProgress` 并 `finish()` 退出播放页（让盒子正常进屏保），Toast 提示「睡眠定时已到，已退出播放」。`onPause` 停本地 tick，回前台若后台期间已到点只静默清理；新建播放页时若截止时间已过期也静默清理，绝不误关新打开的播放。只在档位下标变化时应用，避免用户改画质顺手重置倒计时。
+- **播完按 OK 从头重播修复**（`PlayerInputBridge.togglePlayCore`）：原代码在 `STATE_ENDED` 时因 `playWhenReady` 仍为 true 走 `setPlayWhenReady(false)` 把进度停在片尾，现在检测 ENDED 走 `seekTo(0)` 重新播放。
+
+### 完成后完整代码复查（逐项排查并修复）
+1. **【P1】弱网切集/重播旧历史进度串到新 `cid` 补报**：`HistoryCoalescer` 只合并 `sec` 数字、`PlayerHistoryReporter` 在 `send()` 内才读当前 `aid/cid`，`stop()` 未清排队 `nextSec`——弱网在途请求未结束时排队的旧视频进度会在切新集后贴到新 `cid` 发出。给合并器新增 `discardPending()` 并在 `PlayerHistoryReporter.stop()` 调用（在途那条已读好的身份不受影响）；新增单测覆盖。
+2. **【P1】单集循环/自动连播相关推荐的 ExoPlayer 重入风险**：相关推荐缓存命中时 `fetchFirstRelated` 会同步回调 `playVideo -> player.stop()/load()`；`startRelatedRequest` 统一先 `handler.post` 一层，保证即使缓存同步命中也不在 `onPlaybackStateChanged` 回调栈里直接 stop/load。
+3. **【P2】播完重播的缓冲被当作看片卡顿计入 RebufferGuard**：`STATE_ENDED` 后 `justEnded` 标志置位并重置 `rebufferStartAtMs`，重播的 BUFFERING 不再计为卡顿（避免循环播放时误触发自动降清晰度）；READY 时清回。
+4. **【P2】AudioAttributes contentType 常量 Lint Error**：`AudioAttributes.Builder` 误用 `C.CONTENT_TYPE_MOVIE`，改为正确的 `C.AUDIO_CONTENT_TYPE_MOVIE`（Lint `WrongConstant` Error 清零）。
+5. **【P3】Locale 相关大小写转换**：字幕轨匹配 `t.lan.toLowerCase()` 在土耳其语等 locale 下会把 `AI-ZH` 转成 `aı-zh` 使自动字幕失效，改 `Locale.ROOT`；`buvid3` UUID 大写改 `Locale.US`。
+6. **【P3】跨后台外部修改睡眠定时状态同步**：`SleepTimerController` 改为以持久化 `deadlineMs` 为准恢复 tick，并用 `scheduledDeadline` 对比在后台改档位后重置提醒标志；异常活跃截止时间但缺失 `minutes` 字段时 `index()` 兜底非 0 档保证「关闭」一定能取消定时。
+7. **单测先行捕获的时钟源不一致**：`SleepTimerSettings` 统一所有校验为传入的 `nowMs` 基准（拆出包内 `deadlineMsAt/indexAt`），避免测试时钟与真实墙钟混用把合法定时误判为超 24h 脏数据。
+- Lint `lintRelease` 无 `Error`（仅保留面向旧盒子的 `ExpiredTargetSdkVersion` 提示与界面硬编码文案提示）；42 个测试类 / 176 个用例全部通过。
+
+### 小米盒子4 实测结果（192.168.11.189）
+- 正式 **R8 Release**（versionName=4.3.2 / versionCode=56）用同一 `debug.keystore` 覆盖安装，登录头像与偏好保留，安装及运行 `crash` 缓冲为 0。
+- **单集循环（Release UI 真实遥控器操作设置）**：菜单选中「单集循环」后 HUD 显示，15:33 长视频推到片尾 929s，播完后位置直接回到 **0.685s**，MediaSession `state=3` 全程未停、未重取流，持续正常播放。
+- **睡眠定时（Release 实测两种路径）**：纯遥控器菜单设置 15 分钟显示「睡眠定时 15 分钟（换集不重置）」HUD；自然到 15 分钟到期后自动退回 MainActivity 并把 prefs 截止时间与分钟数清为 0；再用预置短截止时间覆盖回 Release 冷启动恢复，到点（deadline 误差 <0.3s）自动退出并截图确认 Toast「睡眠定时已到，已退出播放」。
+- **列表循环与相关推荐连播**（同源码场景实测）：4P 视频最后一 P 片尾前 5 秒起播，播完自动回到第 1 P 播放并加载新流，播放列表面板标题实测为「播放列表 · 共 4 P（当前 P1）」；单 P 视频开启相关连播后播完约 3 秒内自动切到相关推荐第一条并正常播放，MediaSession 元数据标题同步更新。测后已将测试写入的偏好键从 XML 清除还原并重新安装最终 Release，停在干净登录首页。
+
+## v4.5 — 2026-12-27
+
+> 内存稳定性大修 + 搜索与字幕体验增强，`versionCode 55`，`versionName 4.5`；包名与签名不变，可直接覆盖 v4.4 安装并保留登录态。
+
+- **【P0 内存修复】播放器 HTTP/2 拉流 OOM（HPROF 堆转储实锤定位）**：
+  - 现象：新版 OkHttp 数据源拉 1080P 高码率视频时，30 秒内 Dalvik Heap 顶死 `131072KB`（小米盒子 4 `heapgrowthlimit=128m` 硬上限），Heap Alloc 长期在 110～130MB 抖动、最小剩余空闲仅 135KB，约 2 分半后在 OkHttp HTTP/2 读取线程报 `OutOfMemoryError` 进程退出。
+  - 堆转储分析（`am dumpheap` 自写解析）：`byte[]` 占 87.45MB，其中 ExoPlayer `Allocation` 41.3MB、`okio.Segment` 21.78MB（仅两条 HTTP/2 `Http2Stream$FramingSource.readBuffer` 就各堆了 1237/1016 段、约 18MB 未读字节），以及 `Bitmap` 像素 byte[] 21.94MB（证实 Android 6 ART Bitmap 像素占 Dalvik 堆）。
+  - 修复：`OkHttpDataSource.Factory` 的播放器 client 强制 `Protocol.HTTP_1_1` 并配独立小连接池（`ConnectionPool(8, 60s)`），播放器暂停拉流时背压留在 Linux 内核 TCP 缓冲区而非 Java 堆；点播缓冲字节预算从 40MB 调为 **24MB**（最小/最大缓冲时间 20s/35s）；`DanmakuView` 贴图缓存上限从 16MB 调为 **8MB**。
+  - 实测效果：同一视频连续播放 220 秒（中途打开设置弹窗），Heap Size 稳定在 **65MB**、Heap Alloc **52～58MB**、Free **9～13MB**，不再 GC 抖动也不 OOM。
+- **搜索联想词**（`SearchSuggest`）：接入 `https://s.search.bilibili.com/main/suggest`（实测免签名可用），Gson 解析兼容 JVM 单测。SearchActivity 输入防抖 350ms、`suggestSeq` 与关键词双重校验丢弃过期结果、页面销毁/提交时取消任务与移除回调；联想结果按 3 列最多 9 条展示，显式绑定上下左右焦点 ID。搜狗 IME 弹出时方向键优先给键盘；按返回键收起键盘后 ↓ 直达第一个联想词，左右选择、确定直接搜索并写入历史。
+- **字幕字号与字幕高度**（`SubtitleSettings`）：字号 20/24/28/34sp、底边距 64/120/180dp 三组档位（默认 24sp/64dp 与原布局一致），在播放设置面板「字幕」下方新增两组立即生效并持久化；`PlayerSubtitleController.applyAppearance()` 构造时即应用。同时 `OptionPanel` 标题、选项与附加说明统一走 `CardAdapter.clean`，修掉字幕列表里生僻文字显示成方框的问题。
+- **弱网频繁卡顿自动降档**（`RebufferGuard`）：60s 滑窗内非 seek 宽限期（4s）的 rebuffer 达到 4 次且累计卡顿 ≥10s（忽略 <600ms 微抖动），每个视频条目最多自动保进度降一档清晰度一次；用户手动改清晰度或换新条目重置保护状态；停流重载通过 `handler.post` 放到 ExoPlayer 状态回调栈外执行。
+- **列表绑定性能**：`CardAdapter` 字形缓存从 `HashMap<Character, Boolean>` 改为无装箱 `byte[65536]`；清洗结果用 800 条 `LruCache` 按内容缓存（`cleanFiltered` 纯 Java 便于单测）；历史观看时间/搜索发布时间按分钟桶缓存并用双 `ThreadLocal<Calendar>` 复用实例，滚动返回已显示过的卡片零格式化开销。
+- **测试与代码复查**：新增 `SubtitleSettingsTest`、`SearchSuggestTest`、`RebufferGuardTest`、`CardAdapterCleanTest`，并在复查测试中清理了滑窗测试的混合断言。实机首轮发现 `suggest_label` 布局类型误写为 LinearLayout 导致 CCE，已改为 TextView 并实机回归通过；测完已将测试改动的字幕偏好原样还原。
+
+## v4.4 — 2026-12-27
+
+> 弹幕与媒体控制、诊断能力增强版本，`versionCode 54`，`versionName 4.4`；包名与签名不变，可直接覆盖 v4.3 安装并保留登录态。
+
+- **分段弹幕 `seg.so`**：`Danmaku.segment(oid, segIdx)` 通过 WBI 签名请求 `/x/v2/dm/web/seg.so`（protobuf `DmSegMobileReply`，复用现有解析器，固定 6 分钟一段），第 1 段失败自动回退原 `list.so` + `comment.xml` 双通道；播放中按当前进度懒加载所在段并预取下一段（seek 跳变 >4s 立即检查，平时 1.5s 节流；空段后停止链式预取；失败段不每 1.5s 死循环重试）。实机 64.6 分钟影视飓风视频：第 1 段拿到 1722 条（旧 list.so 全池仅约 1200 条），合并第 2 段后 3219 条；跳转到 26 分钟自动加载第 3、4 段，跳转到 32 分钟自动加载第 6 段并预取第 7 段。
+- **增量插入与游标不变量**：`DanmakuView.appendSegmentData` 采用先快照后合并，保持时间升序与 `(timeMs, text, mode)` 去重，并将 `nextIndex` 精确校正为第一条 `timeMs > lastPos` 的下标，不清当前上屏弹幕、不补播过期弹幕。
+- **直播弹幕按帧合批**：WebSocket 回调只做非阻塞 `ArrayBlockingQueue.offer`（容量 300，满则丢），逐帧循环每帧最多消费 60 条批量上屏；修复旧连接迟到回调污染新房间的隐患（`volatile` 连接引用 + 回调来源比对）。
+- **原生 `MediaSession`**（`PlayerMediaSession`，minSdk 23 原生 API 零新增依赖）：同步标题与 `PlaybackState`（500ms 节流），回调支持 `onPlay`/`onPause`/`onSeekTo` 及 `MEDIA_PLAY_PAUSE` 按键事件；`proguard-rules.pro` 保留 `MediaSession$Callback` 子类，实机 R8 Release 包验证通过。实测 `media dispatch` 五连状态转换 `3→2→3→2→3` 精确生效。
+- **诊断闭环**：`AppLog` 内置 150 条线程安全环形日志（Release 收录 W/E）；`Diag.exportReport` 汇总版本/机型/Java 堆上限/播放源/最近错误/播放统计/最近日志，免存储权限写入 `getExternalFilesDir("diag")`（不含 Cookie/SESSDATA）；设置「缓存 / 诊断」新增「导出诊断报告」项并记忆上次导出路径。修正面板说明中 Bitmap 池大小文字（16MB→32MB 与实际配置一致）。
+- **完成后代码复查发现并修复**：
+  1. 【P0】`cancelSegmentJobs()` 漏清 `dmSegDone`，导致同一 PlayerActivity 切到第二个视频/分 P 时第 1 段被误判已加载而跳过（已修 + 反射回归单测 + 盒子同页切 P2 实测验证）；
+  2. 直播监听器缺少当前连接来源校验与 `volatile` 可见性（已修）；
+  3. 第 1 段回来时多余的 `view.update(0L)` 游标重置（已移除）；
+  4. `OkHttpDataSource.close()` 补 `call.cancel()` 加速并发关闭时阻塞读中断。
+- **测试**：新增 `DanmakuSegmentMergeTest`、`LiveBatchDrainTest`、`DanmakuControllerStateTest`，合计 34 个测试类 / 145 个用例全部通过。
+
+## v4.3 — 2026-12-27
+
+> 网络栈、内存与音频焦点优化版本，`versionCode 53`，`versionName 4.3`；包名与签名不变，可直接覆盖 v4.2 安装并保留登录态。
+
+- **播放器 OkHttp 数据源（新增 `OkHttpDataSource`）**：实现 ExoPlayer `HttpDataSource` 接口（不依赖未缓存的 `extension-okhttp` 包），通过 `Http.client().newBuilder()` 自动共享全局 `ConnectionPool` 与 `DnsCache`；播放器独立超时 connect 8s / read 12s，`retryOnConnectionFailure(false)` 把换源交给上层策略；支持 Range（含 206 校验 Content-Range 起始偏移，200 忽略 Range 时按 position 跳过字节，EOF 提前结束抛错触发换源）；非 200/206 抛 `InvalidResponseCodeException` 让 ExoPlayer 映射准确错误码。点播双轨、Range seek、番剧手动切集、直播 HLS 均已实机通过。
+- **DNS IPv4 优先**：`Http.preferIpv4` 把 IPv4 地址排在前面但保留 IPv6 兜底。实机依据：小米盒子 4 有联通全局 IPv6 地址（`2408:...`）但无 `ip -6 route` 默认路由（IPv6 假通）。
+- **音频焦点与输出管理**：`ExoPlayer.Builder.setAudioAttributes(usage=MEDIA, contentType=MOVIE, handleAudioFocus=true)` 并开启 `setHandleAudioBecomingNoisy(true)`。实机 `dumpsys audio` 确认焦点栈顶为 `com.dsfish.bilitv`（`GAIN`）。
+- **历史心跳加固**：`playWhenReady=false` 且已起播时暂停心跳并补报一次当前位置，恢复播放重新启动；新增纯 Java `HistoryCoalescer` 单飞合并器（最多 1 条在途、1 条最新待发送），发送前再读 aid/cid/ep，杜绝弱网队列积压后重放旧进度覆盖云端进度。
+- **消除主线程同步写盘**：新增 `Sp.putSyncAsync` 单线程 FIFO `commit()` 与 `Sp.awaitSyncWrites()`，所有 `playing` 崩溃标记读写改用后台落盘，首页崩溃检查前 `awaitSyncWrites` 确保一致性。
+- **缓冲内存保护**：显式 `setTargetBufferBytes`（点播 40MB / 直播 32MB，`prioritizeTimeOverSizeThresholds=false`）。实机 `getprop` 显示盒子 `dalvik.vm.heapgrowthlimit=128m`，原默认 137.6MB 字节预算过大。
+- **弹幕体验与 native 内存**：`Danmaku.mergeDuplicates`（8 秒窗口、按滚动/顶部/底部分桶、上限 ×99、不改首条时间戳、不修改入参），`DanmakuView` 显示 `×N`；贴图缓存改引用计数（`RefBmp`），只有离开 LRU 缓存且无上屏引用时才 `recycle()`，过期/重复新建贴图立即回收，退后台真正释放 native 像素内存。
+- **测试**：新增 `HistoryCoalescerTest`、`OkHttpDataSourceTest`、`DnsOrderTest`、`DanmakuMergeTest` 共 10 个用例，合计 138 个用例全部通过。
+
+## v4.2 — 2026-12-27
+
+> 播放稳定性与番剧连播修复版本，`versionCode 52`，`versionName 4.2`；包名不变，可直接覆盖 v4.1 安装并保留登录态。
+
+- **点播换源真正生效**：`FallbackDataSourceFactory` 首次 `open` 从 MediaItem 指定的候选 URI 起步，不再把 `retryVod` 传入的候选 #N 覆盖回 `urls[0]`；候选打开失败按顺序轮换，读流中途 `IOException` 按已读字节偏移从下一条候选重新 Range 起流（EOF 正常结束不换源）。候选轮换逻辑抽成纯 Java `UrlFailoverPolicy` 并配单测。
+- **网络持续卡死自动降一档清晰度**：点播换源重试 4 次耗尽后，自动降一档清晰度再给 4 次机会（每条流最多自动降一次，用户主动换档后重置）。
+- **番剧 / 影视连播与选集**：右侧下键面板显示全季剧集列表（分页、当前集加粗粉色高亮，不用 Android 6 缺字形的 `▶` 符号），支持手动选集原地切 `ep_id` 与播完按设置倒计时自动切下一集；预取下一集支持命中。
+- **番剧预取缓存键修复**：`cacheKey` 中 PGC 的 `cid` 固定按 `0` 归一（取流只按 `epId`，原先预取 `cid=0` 与起播后回填的非零 `cid` 导致键不一致）；预取档位保持默认请求档 116，与新一集 `resetForNewItem()` 后首请求档位一致（实机验证命中）。
+- **番剧取流与字幕提速/修复**：整季详情（`pgcSeason` / `pgcSeasonByEp`）加 15 分钟、上限 4 季的内存缓存，详情页看过的番剧进播放页直接复用；一次拉取同时补齐当前集 `cid`、时长和 `r.pages`，不再让 `pgcCid` / `pgcEpDuration` 各自重拉一遍全季；`/x/player/v2` 字幕列表改走 WBI 签名并在番剧场景补传 `aid`（原先普通视频与番剧均报「请求错误」）。
+- **回前台快速恢复**：同一 `PlayerActivity` 内缓存最近一次成功解析的 `PlaybackSource`（按 bvid/epId/实际播放档位/编码/杜比与解析后 cid 匹配），Home 退后台再回来先用缓存地址直接 `prepare + seek` 恢复，省掉 `videoInfo` / `playurl` / CDN 探测往返；断流重试、切网络、换集自动失效重取。
+- **其余修复**：`PlayerView` `show_buffering` 改为 `never`（不再与自定义 `LoadingCircle` 叠两个圈）；`onStop` 主动停流释放解码器后清除 `playing` 异常标记（前 10 秒按 Home 后被 LMK 回收不再误判崩溃降级 AVC）；探测线程主动取消时不再刷 `probe fail` 失败日志；`Http.saveCookies` 加 `synchronized` 防止并发合并丢 Cookie；历史心跳首次 `STATE_READY` 后不因二次 `READY` 重置 15 秒计时；修复杜比回退时就地改空 `result.aUrl` 污染缓存对象的问题。
+- 单元测试新增 `UrlFailoverPolicyTest`、`PlaybackErrorRecoveryTest` 并扩充缓存键与剧集列表用例，共 **27 个测试类 / 128 个用例**。
 
 ---
 

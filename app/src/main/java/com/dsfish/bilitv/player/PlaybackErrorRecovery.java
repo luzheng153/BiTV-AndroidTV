@@ -1,12 +1,10 @@
 package com.dsfish.bilitv.player;
 
-import android.net.Uri;
 import android.widget.Toast;
 
 import androidx.appcompat.app.AppCompatActivity;
 
 import com.dsfish.bilitv.util.PlaybackStats;
-import com.google.android.exoplayer2.ExoPlayer;
 import com.google.android.exoplayer2.PlaybackException;
 
 /**
@@ -18,7 +16,8 @@ final class PlaybackErrorRecovery {
     interface Host {
         boolean isForeground();
 
-        ExoPlayer getPlayer();
+        /** 当前播放位置（毫秒）；播放器不可用返回负数。 */
+        long getCurrentPositionMs();
 
         AppCompatActivity activity();
 
@@ -59,6 +58,8 @@ final class PlaybackErrorRecovery {
     private int vodRetry = 0;
     /** 解码失败自动降级：0 还没降 / 1 已切 AVC / 2 已再降一档清晰度 */
     private int decoderFallback = 0;
+    /** 网络原因换源重试耗尽后是否已自动降过一档清晰度（每条流最多自动降一次，避免一路降到 360P） */
+    private boolean stallQnLowered = false;
 
     PlaybackErrorRecovery(Host host) {
         this.host = host;
@@ -76,18 +77,21 @@ final class PlaybackErrorRecovery {
     /** 换 P / 换视频：清空本次条目的解码降级状态。 */
     void resetForNewItem() {
         decoderFallback = 0;
+        stallQnLowered = false;
     }
 
     /** 主动换档 / 新视频：点播重试计数归零。 */
     void resetRetryCounts() {
         vodRetry = 0;
         vodCandIdx = 0;
+        stallQnLowered = false;
     }
 
     /** 网络切换：给点播换源一次全新的机会。 */
     void onNetworkChanged() {
         vodRetry = 0;
         vodCandIdx = 0;
+        stallQnLowered = false;
     }
 
     /** 连续播放 10 秒稳定后重试计数归零，避免一小时里偶发断三次就撞上限。 */
@@ -101,11 +105,24 @@ final class PlaybackErrorRecovery {
      * 返回 true 表示已经接管，调用方不要再弹失败提示。
      */
     boolean retryVod(String why) {
-        ExoPlayer player = host.getPlayer();
-        if (!host.isForeground() || player == null || lastRes == null) return false;
-        if (vodRetry >= VOD_RETRY_MAX) return false;
+        long pos = host.getCurrentPositionMs();
+        if (!host.isForeground() || pos < 0 || lastRes == null) return false;
+        if (vodRetry >= VOD_RETRY_MAX) {
+            // 换源都救不回来多半是带宽不够：自动降一档清晰度再给一次机会（每条流最多一次）
+            if (!stallQnLowered && host.lowerOneQn()) {
+                stallQnLowered = true;
+                vodRetry = 0;
+                PlaybackStats.recordRetry();
+                PlaybackStats.recordStallReason(why);
+                com.dsfish.bilitv.AppLog.w("BiliTV", "vod " + why
+                        + " retries exhausted -> lower one qn to index " + host.qnIndex());
+                host.showHud("网络较差，自动降一档清晰度重试");
+                reloadAtCurrentPosition();
+                return true;
+            }
+            return false;
+        }
         PlaybackSource r = lastRes;
-        long pos = player.getCurrentPosition();
         if (pos > 2_000) host.savePendingSeek(pos);
 
         int n = Math.max(Math.max(r.vUrls.size(), r.aUrls.size()), r.mp4Urls.size());
@@ -127,12 +144,36 @@ final class PlaybackErrorRecovery {
         String a = PlaybackSourceResolver.nextCand(r.aUrls, vodCandIdx);
         String mp4 = PlaybackSourceResolver.nextCand(r.mp4Urls, vodCandIdx);
         com.dsfish.bilitv.AppLog.w("BiliTV", "vod " + why + " -> cand #" + vodCandIdx + "/" + n
-                + " host=" + Uri.parse(v != null ? v : (mp4 == null ? "" : mp4)).getHost()
+                + " host=" + hostOf(v != null ? v : mp4)
                 + " pos=" + pos);
         host.showHud(why + "，换源重试（" + vodRetry + "/" + VOD_RETRY_MAX + "）");
         host.stopForReload();
         host.replayVodCandidate(mp4 == null ? r.url : mp4, v, a, r);
         return true;
+    }
+
+    /**
+     * 重载前必须先保存当前播放位置再 stopForReload：
+     * 1. pendingSeekMs 在首次 READY 后已被消费成 -1，不重新写入会导致新流从 0 秒起播；
+     * 2. stopForReload 会调用 player.stop()，之后 getCurrentPosition() 可能归零，因此必须先读位置；
+     * 3. 显式 stop() 先释放旧硬解实例，避免单路 HEVC 硬解被新流占用报资源不足。
+     */
+    void reloadAtCurrentPosition() {
+        long pos = host.getCurrentPositionMs();
+        if (pos > 2_000) host.savePendingSeek(pos);
+        host.stopForReload();
+        host.load(false);
+    }
+
+    /** 纯 Java 提取 URL host（不依赖 android.net.Uri，日志与 JVM 单测都能跑）。 */
+    static String hostOf(String url) {
+        if (url == null || url.isEmpty()) return "";
+        try {
+            String host = new java.net.URI(url).getHost();
+            return host != null ? host : "";
+        } catch (Exception e) {
+            return "";
+        }
     }
 
     /**
@@ -147,7 +188,7 @@ final class PlaybackErrorRecovery {
             com.dsfish.bilitv.AppLog.w("BiliTV", audioCodec + " audio failed, retry with AAC");
             Toast.makeText(host.activity(), ("FLAC".equals(audioCodec) ? "Hi-Res 音轨" : "杜比音轨")
                     + "不可用，已切换到 AAC", Toast.LENGTH_LONG).show();
-            host.load(false);
+            reloadAtCurrentPosition();
             return true;
         }
         if (PlaybackErrorRules.isVideoCodecError(error)) {
@@ -158,7 +199,7 @@ final class PlaybackErrorRecovery {
                 com.dsfish.bilitv.AppLog.w("BiliTV", "video codec error ("
                         + error.getErrorCodeName() + ") on HEVC, retry with AVC");
                 Toast.makeText(host.activity(), "HEVC 解码失败，已自动改用 AVC", Toast.LENGTH_LONG).show();
-                host.load(false);
+                reloadAtCurrentPosition();
                 return true;
             }
             if (decoderFallback < 2 && host.lowerOneQn()) {
@@ -166,7 +207,7 @@ final class PlaybackErrorRecovery {
                 com.dsfish.bilitv.AppLog.w("BiliTV", "decoder init failed, lower qn to index "
                         + host.qnIndex());
                 Toast.makeText(host.activity(), "解码失败，已降低一档清晰度重试", Toast.LENGTH_LONG).show();
-                host.load(false);
+                reloadAtCurrentPosition();
                 return true;
             }
             decoderFallback = 2;

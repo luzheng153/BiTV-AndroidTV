@@ -3,14 +3,12 @@ package com.dsfish.bilitv.player;
 import android.net.Uri;
 import android.text.TextUtils;
 
-import com.dsfish.bilitv.api.Http;
 import com.google.android.exoplayer2.MediaItem;
 import com.google.android.exoplayer2.source.MediaSource;
 import com.google.android.exoplayer2.source.MergingMediaSource;
 import com.google.android.exoplayer2.source.ProgressiveMediaSource;
 import com.google.android.exoplayer2.source.hls.HlsMediaSource;
 import com.google.android.exoplayer2.upstream.DataSource;
-import com.google.android.exoplayer2.upstream.DefaultHttpDataSource;
 import com.google.android.exoplayer2.upstream.HttpDataSource;
 
 import java.util.List;
@@ -25,12 +23,8 @@ final class PlaybackMediaSourceFactory {
     static MediaSource create(String url, String vUrl, String aUrl,
                               List<String> vUrls, List<String> aUrls,
                               boolean isLive, boolean hls, Map<String, String> headers) {
-        HttpDataSource.Factory dsFactory = new DefaultHttpDataSource.Factory()
-                .setUserAgent(Http.UA_PC)
-                .setDefaultRequestProperties(headers)
-                .setConnectTimeoutMs(15000)
-                .setReadTimeoutMs(20000)
-                .setAllowCrossProtocolRedirects(true);
+        // 改用共享 OkHttp 的播放器数据源：复用连接池与 DNS 缓存（IPv4 优先），播放器超时 connect 8s / read 12s
+        HttpDataSource.Factory dsFactory = new OkHttpDataSource.Factory(headers);
 
         if (isLive && hls) {
             // HLS 直播

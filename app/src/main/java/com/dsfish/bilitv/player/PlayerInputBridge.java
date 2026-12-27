@@ -169,10 +169,19 @@ final class PlayerInputBridge implements PlayerKeyDispatcher.Host,
     /** 单击：暂停 / 继续，和确定键同一套副作用（暂停上报历史、继续重启心跳） */
     private void togglePlayCore() {
         if (!session.prepared || session.player == null) return;
+        // 播完时 ExoPlayer 的 playWhenReady 仍是 true：此时按 OK 应该是从头重播，而不是把进度停在片尾
+        if (!session.isLive()
+                && session.player.getPlaybackState() == com.google.android.exoplayer2.Player.STATE_ENDED) {
+            session.player.seekTo(0);
+            session.player.setPlayWhenReady(true);
+            historyReporter.start();
+            overlay.seekFeedback();
+            overlay.showHud("重新播放");
+            return;
+        }
         if (session.player.getPlayWhenReady()) {
             session.player.setPlayWhenReady(false);
-            historyReporter.reportProgress();
-            historyReporter.stop();
+            historyReporter.flushAndStop();
             overlay.hideHudNow();
         } else {
             session.player.setPlayWhenReady(true);

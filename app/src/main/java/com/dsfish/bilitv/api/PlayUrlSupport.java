@@ -246,15 +246,19 @@ final class PlayUrlSupport {
 
         final CompletionService<String> completion = new ExecutorCompletionService<>(PROBE_POOL);
         final List<Future<String>> futures = new ArrayList<>(urls.size());
+        final java.util.concurrent.atomic.AtomicBoolean stopRequested =
+                new java.util.concurrent.atomic.AtomicBoolean(false);
         for (final String u : urls) {
             futures.add(completion.submit(new Callable<String>() {
                 @Override
                 public String call() {
-                    if (Thread.currentThread().isInterrupted()) return null;
+                    if (stopRequested.get() || Thread.currentThread().isInterrupted()) return null;
                     boolean ok = Http.probe(u, REF_WWW);
-                    // 只记录失败，成功的不打（否则日志刷屏会被系统折叠）
-                    if (!ok) com.dsfish.bilitv.AppLog.w("BiliTV", "probe fail " + shortUrl(u));
-                    return ok ? u : null;
+                    // 首个候选胜出后其余探测会被主动取消：取消导致的失败不是线路故障，不刷 probe fail 误导排查
+                    if (!ok && !stopRequested.get()) {
+                        com.dsfish.bilitv.AppLog.w("BiliTV", "probe fail " + shortUrl(u));
+                    }
+                    return (ok && !stopRequested.get()) ? u : null;
                 }
             }));
         }
@@ -265,8 +269,14 @@ final class PlayUrlSupport {
                 if (remainNanos <= 0) break;
                 Future<String> done = completion.poll(remainNanos, TimeUnit.NANOSECONDS);
                 if (done == null) break;
-                String w = done.get();
-                if (w != null) {
+                String w;
+                try {
+                    w = done.get();
+                } catch (java.util.concurrent.CancellationException cancelled) {
+                    continue;
+                }
+                if (w != null && !stopRequested.get()) {
+                    stopRequested.set(true);
                     cancelRemaining(futures);
                     rememberPreferred(urls, w);
                     return w;
@@ -276,6 +286,7 @@ final class PlayUrlSupport {
             Thread.currentThread().interrupt();
         } catch (ExecutionException ignored) {
         } finally {
+            stopRequested.set(true);
             cancelRemaining(futures);
         }
         return urls.get(0);

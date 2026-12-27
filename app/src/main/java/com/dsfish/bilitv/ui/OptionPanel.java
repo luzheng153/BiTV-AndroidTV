@@ -159,7 +159,7 @@ public class OptionPanel {
      */
     public TextView addAction(String label, final View.OnClickListener onClick) {
         final TextView row = optionRow();
-        row.setText("    " + label);
+        row.setText("    " + CardAdapter.clean(label));
         row.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
@@ -185,8 +185,8 @@ public class OptionPanel {
                 TextView row = g.rows.get(i);
                 row.setSelected(on);
                 String sub = g.subs[i];
-                row.setText((on ? "● " : "    ") + g.items[i]
-                        + (sub == null || sub.isEmpty() ? "" : "    " + sub));
+                row.setText((on ? "● " : "    ") + CardAdapter.clean(g.items[i])
+                        + (sub == null || sub.isEmpty() ? "" : "    " + CardAdapter.clean(sub)));
             }
         }
     }
@@ -197,7 +197,7 @@ public class OptionPanel {
 
     private TextView sectionTitle(String s) {
         TextView tv = new TextView(ctx);
-        tv.setText(s);
+        tv.setText(CardAdapter.clean(s));
         tv.setTextColor(ContextCompat.getColor(ctx, R.color.text_secondary));
         tv.setTextSize(14);
         tv.setPadding(dp(4), dp(12), dp(4), dp(5));
@@ -207,7 +207,7 @@ public class OptionPanel {
 
     private TextView noteText(String s) {
         TextView tv = new TextView(ctx);
-        tv.setText(s);
+        tv.setText(CardAdapter.clean(s));
         tv.setTextColor(ContextCompat.getColor(ctx, R.color.text_secondary));
         tv.setTextSize(13);
         tv.setPadding(dp(4), dp(6), dp(4), dp(2));

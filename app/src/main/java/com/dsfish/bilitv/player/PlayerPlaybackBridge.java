@@ -8,10 +8,12 @@ import com.dsfish.bilitv.api.BiliApi;
 import com.dsfish.bilitv.util.PlaybackSpeed;
 import com.dsfish.bilitv.util.PlaybackStats;
 import com.dsfish.bilitv.util.Sp;
+import com.google.android.exoplayer2.C;
 import com.google.android.exoplayer2.DefaultLoadControl;
 import com.google.android.exoplayer2.ExoPlayer;
 import com.google.android.exoplayer2.LoadControl;
 import com.google.android.exoplayer2.PlaybackException;
+import com.google.android.exoplayer2.audio.AudioAttributes;
 import com.google.android.exoplayer2.Player;
 import com.google.android.exoplayer2.trackselection.DefaultTrackSelector;
 import com.google.android.exoplayer2.ui.PlayerView;
@@ -29,8 +31,8 @@ final class PlayerPlaybackBridge implements PlayerPlaybackEngine.Host,
 
     // 点播缓冲（1080P60 约 5~6 Mbps）：30 秒起播底量、60 秒上限（约 40~45MB），
     // 比原来的 20/50 更能扛电视 Wi-Fi 抖动，又不会在 2GB 盒子上把内存吃满。
-    private static final int VOD_MIN_BUFFER_MS = 30_000;
-    private static final int VOD_MAX_BUFFER_MS = 60_000;
+    private static final int VOD_MIN_BUFFER_MS = 20_000;
+    private static final int VOD_MAX_BUFFER_MS = 35_000;
     private static final int VOD_BUFFER_FOR_PLAYBACK_MS = 2_500;
     private static final int VOD_BUFFER_AFTER_REBUFFER_MS = 6_000;
     // 直播是无限流：底量提到 8 秒抗抖动，上限 32 秒防止越缓冲越落后于实时。
@@ -38,6 +40,10 @@ final class PlayerPlaybackBridge implements PlayerPlaybackEngine.Host,
     private static final int LIVE_MAX_BUFFER_MS = 32_000;
     private static final int LIVE_BUFFER_FOR_PLAYBACK_MS = 1_500;
     private static final int LIVE_BUFFER_AFTER_REBUFFER_MS = 3_000;
+    // 显式缓冲字节封顶：小米盒子 4 实测 heapgrowthlimit 只有 128MB，DefaultAllocator 分配的是 Java byte[]，
+    // 堆转储实测 40MB 上限时 Allocation 会常驻 41MB。24MB 对应约 25 秒常见码率，配合 20s/35s 时间阈值更贴合小堆。
+    private static final int VOD_TARGET_BUFFER_BYTES = 24 * 1024 * 1024;
+    private static final int LIVE_TARGET_BUFFER_BYTES = 24 * 1024 * 1024;
 
     private final PlayerActivity activity;
     private final PlayerSession session;
@@ -58,13 +64,15 @@ final class PlayerPlaybackBridge implements PlayerPlaybackEngine.Host,
     private int upowerSkipCount = 0;
     /** 待执行的自动跳过任务；用户手动切视频时取消，避免误跳过新选中的视频 */
     private Runnable pendingUpowerSkip;
+    /** 上一次状态是 ENDED：播完重播会经历一次 BUFFERING，不能当成看片中途卡顿计入 RebufferGuard */
+    private boolean justEnded = false;
 
     /** 连播 10 秒后撤掉「异常退出」标记；真崩了标记会留到下次启动 */
     private final Runnable clearPlayingMark = new Runnable() {
-        @Override
-        public void run() {
-            Sp.putSync("playing", "");
-            // 播稳 10 秒才算「这个地址是好的」：换源与直播重连计数归零
+            @Override
+            public void run() {
+                Sp.putSyncAsync("playing", "");
+                // 播稳 10 秒才算「这个地址是好的」：换源与直播重连计数归零
             engine.onPlaybackStable();
         }
     };
@@ -116,6 +124,12 @@ final class PlayerPlaybackBridge implements PlayerPlaybackEngine.Host,
         session.player = new ExoPlayer.Builder(activity)
                 .setTrackSelector(selector)
                 .setLoadControl(createLoadControl(session.isLive()))
+                // 接管系统音频焦点（电话/语音助手抢焦点自动暂停或压低音量）以及蓝牙/音箱断开自动暂停
+                .setAudioAttributes(new AudioAttributes.Builder()
+                        .setUsage(C.USAGE_MEDIA)
+                        .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
+                        .build(), true)
+                .setHandleAudioBecomingNoisy(true)
                 .build();
         if (!session.isLive()) {
             session.player.setPlaybackSpeed(PlaybackSpeed.value());
@@ -159,18 +173,60 @@ final class PlayerPlaybackBridge implements PlayerPlaybackEngine.Host,
                 // 播放中保持屏幕常亮：盒子长时间播视频会进屏保/休眠，现象和「黑屏崩了」很像。
                 // 暂停/退后台就允许息屏，别把屏幕永久点亮
                 if (playerView != null) playerView.setKeepScreenOn(playWhenReady);
+                // 用户手动暂停时停止 15 秒历史心跳（并把当前暂停位置上报一次），恢复播放再开启
+                if (historyReporter != null && !session.isLive() && session.prepared) {
+                    if (playWhenReady) {
+                        historyReporter.start();
+                    } else {
+                        if (session.player != null && session.player.getPlaybackState() != Player.STATE_IDLE
+                                && session.player.getPlaybackState() != Player.STATE_ENDED) {
+                            historyReporter.flushAndStop();
+                        } else {
+                            historyReporter.stop();
+                        }
+                    }
+                }
+            }
+
+            @Override
+            public void onPositionDiscontinuity(Player.PositionInfo oldPosition,
+                                               Player.PositionInfo newPosition, int reason) {
+                if (reason == Player.DISCONTINUITY_REASON_SEEK
+                        || reason == Player.DISCONTINUITY_REASON_SEEK_ADJUSTMENT) {
+                    engine.noteSeekForRebuffer(android.os.SystemClock.elapsedRealtime());
+                }
             }
 
             @Override
             public void onPlaybackStateChanged(int state) {
                 if (state == Player.STATE_READY) {
                     overlay.setLoadingVisible(false);
-                    if (session.rebufferStartAtMs > 0) {
-                        PlaybackStats.recordRebufferDuration(
-                                android.os.SystemClock.elapsedRealtime() - session.rebufferStartAtMs);
+                    justEnded = false;
+                    final long rebufferStart = session.rebufferStartAtMs;
+                    final long nowElapsed = android.os.SystemClock.elapsedRealtime();
+                    if (rebufferStart > 0) {
+                        PlaybackStats.recordRebufferDuration(nowElapsed - rebufferStart);
                         session.rebufferStartAtMs = 0;
                     }
                     session.prepared = true;
+                    // 弱网频繁卡顿自动降一档：评估放到当前监听器回调栈外执行，避免重入 player.stop()
+                    if (rebufferStart > 0 && !session.isLive() && session.player != null
+                            && session.player.getPlayWhenReady()
+                            && engine.onRebufferEnd(rebufferStart, nowElapsed)) {
+                        handler.post(new Runnable() {
+                            @Override
+                            public void run() {
+                                if (session.isLive() || session.player == null || !session.prepared) return;
+                                if (!engine.lowerOneQn()) return;
+                                long pos = session.player.getCurrentPosition();
+                                if (pos > 2_000) engine.setPendingSeekMs(pos);
+                                com.dsfish.bilitv.AppLog.w("BiliTV", "rebuffer guard -> lower one qn");
+                                overlay.showHud("网络卡顿较频繁，自动降一档清晰度");
+                                engine.stopForReload();
+                                engine.load(false);
+                            }
+                        });
+                    }
                     upowerSkipCount = 0;
                     if (!session.isLive()) session.player.setPlaybackSpeed(PlaybackSpeed.value());
                     engine.onPlayerReady();
@@ -190,22 +246,22 @@ final class PlayerPlaybackBridge implements PlayerPlaybackEngine.Host,
                     prefetchPlanner.scheduleDelayed();
                 } else if (state == Player.STATE_BUFFERING) {
                     overlay.setLoadingVisible(true);
-                    // 已经起播后的缓冲才算卡顿；首次起播缓冲不计
-                    if (session.prepared && session.rebufferStartAtMs == 0) {
+                    // 已经起播后的缓冲才算卡顿；首次起播与播完后重播的缓冲不算卡顿
+                    if (session.prepared && !justEnded && session.rebufferStartAtMs == 0) {
                         session.rebufferStartAtMs = android.os.SystemClock.elapsedRealtime();
                         PlaybackStats.recordRebufferStart();
                     }
                 } else if (state == Player.STATE_ENDED) {
+                    justEnded = true;
+                    session.rebufferStartAtMs = 0;
                     if (session.isLive()) {
                         // FLV 是单条长连接，CDN 掐断时 ExoPlayer 会当成「播完」，按断流重连
                         engine.retryLive(PlaybackStats.REASON_LIVE_END);
                     } else {
-                        // 播完了：先把进度报满，再把「接下来播放」推上来
-                        historyReporter.reportProgress();
-                        historyReporter.stop();
-                        if (session.isVideo()) {
-                            playlist.onPlaybackEnded();
-                        }
+                        // 播完了：先把进度报满（flush 保留在队列中发出），再把「接下来播放」推上来
+                        historyReporter.flushAndStop();
+                        // 普通视频走分P/合集连播，番剧/影视走剧集连播（内部按各自的自动连播开关处理）
+                        playlist.onPlaybackEnded();
                     }
                 }
             }
@@ -233,6 +289,8 @@ final class PlayerPlaybackBridge implements PlayerPlaybackEngine.Host,
             b.setBufferDurationsMs(VOD_MIN_BUFFER_MS, VOD_MAX_BUFFER_MS,
                     VOD_BUFFER_FOR_PLAYBACK_MS, VOD_BUFFER_AFTER_REBUFFER_MS);
         }
+        b.setTargetBufferBytes(live ? LIVE_TARGET_BUFFER_BYTES : VOD_TARGET_BUFFER_BYTES);
+        b.setPrioritizeTimeOverSizeThresholds(false);
         return b.build();
     }
 
@@ -312,10 +370,14 @@ final class PlayerPlaybackBridge implements PlayerPlaybackEngine.Host,
         PlaybackStats.recordActualVideo(
                 live ? "直播" : BiliApi.qnName(result.qn), result.width, result.height);
         if (subtitles != null) {
-            subtitles.loadFor(session.bvid, result.oid, session.epId, live);
+            subtitles.loadFor(session.bvid, result.oid, session.epId, result.aid, live);
         }
-        // 换了一个视频才刷新分P 列表（同一视频切 P 不重拉）
-        playlist.onPagesLoaded(session.bvid, result.oid, result.pages);
+        // 换了一个视频才刷新分P 列表（同一视频切 P 不重拉）；番剧/影视同步整季剧集列表
+        if (session.isPgc() && result.pages != null && !result.pages.isEmpty()) {
+            playlist.onPgcPagesLoaded(session.epId, result.pages);
+        } else {
+            playlist.onPagesLoaded(session.bvid, result.oid, result.pages);
+        }
         if (TextUtils.isEmpty(session.title) && !TextUtils.isEmpty(result.title)) {
             session.title = result.title;           // 没带标题时补上，暂停能看到完整标题
         }

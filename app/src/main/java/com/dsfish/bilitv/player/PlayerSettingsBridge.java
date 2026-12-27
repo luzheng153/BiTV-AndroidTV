@@ -1,7 +1,9 @@
 package com.dsfish.bilitv.player;
 
 import com.dsfish.bilitv.util.DmSettings;
+import com.dsfish.bilitv.util.PlaySettings;
 import com.dsfish.bilitv.util.PlaybackSpeed;
+import com.dsfish.bilitv.util.SleepTimerSettings;
 import com.dsfish.bilitv.util.Sp;
 
 import java.util.List;
@@ -18,16 +20,19 @@ final class PlayerSettingsBridge implements PlayerSettingsController.Host {
     private final PlayerDanmakuController danmaku;
     private final PlayerSubtitleController subtitles;
     private final PlayerContentBridge contentBridge;
+    private final SleepTimerController sleepTimer;
 
     PlayerSettingsBridge(PlayerSession session, PlayerPlaybackEngine engine,
                          PlayerOverlayController overlay, PlayerDanmakuController danmaku,
-                         PlayerSubtitleController subtitles, PlayerContentBridge contentBridge) {
+                         PlayerSubtitleController subtitles, PlayerContentBridge contentBridge,
+                         SleepTimerController sleepTimer) {
         this.session = session;
         this.engine = engine;
         this.overlay = overlay;
         this.danmaku = danmaku;
         this.subtitles = subtitles;
         this.contentBridge = contentBridge;
+        this.sleepTimer = sleepTimer;
     }
 
     @Override
@@ -87,6 +92,31 @@ final class PlayerSettingsBridge implements PlayerSettingsController.Host {
         if (session.player != null && !session.isLive()) {
             session.player.setPlaybackSpeed(PlaybackSpeed.valueAt(index));
         }
+    }
+
+    @Override
+    public void applySubtitleAppearance() {
+        if (subtitles != null) subtitles.applyAppearance();
+    }
+
+    @Override
+    public int getPlayMode() {
+        return PlaySettings.playMode();
+    }
+
+    @Override
+    public void setPlayMode(int mode) {
+        PlaySettings.setPlayMode(mode);
+    }
+
+    @Override
+    public int getSleepTimerIndex() {
+        return SleepTimerSettings.index();
+    }
+
+    @Override
+    public void applySleepTimerMinutes(int minutes) {
+        if (sleepTimer != null) sleepTimer.setMinutes(minutes);
     }
 
     @Override

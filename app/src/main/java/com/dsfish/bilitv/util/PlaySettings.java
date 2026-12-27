@@ -25,6 +25,43 @@ public class PlaySettings {
     /** 用户偏好：是否允许未登录时带 try_look=1（默认关闭） */
     private static final String K_P1080 = "p1080_try_look";
 
+    /** 循环模式：顺序连播（默认）/ 单集循环 / 列表循环 */
+    public static final int MODE_SEQUENCE = 0;
+    public static final int MODE_REPEAT_ONE = 1;
+    public static final int MODE_REPEAT_LIST = 2;
+    public static final String[] MODE_NAMES = {"顺序连播（默认）", "单集循环", "列表循环"};
+    private static final String K_PLAY_MODE = "play_mode";
+
+    /** 单 P / 最后一集播完自动接相关推荐第一条（默认关，避免误把收藏看片变成无限连播） */
+    private static final String K_AUTO_RELATED = "auto_related";
+
+    public static int playMode() {
+        long m = Sp.getLong(K_PLAY_MODE, MODE_SEQUENCE);
+        if (m == MODE_REPEAT_ONE) return MODE_REPEAT_ONE;
+        if (m == MODE_REPEAT_LIST) return MODE_REPEAT_LIST;
+        return MODE_SEQUENCE;
+    }
+
+    public static void setPlayMode(int mode) {
+        long safe = (mode == MODE_REPEAT_ONE || mode == MODE_REPEAT_LIST) ? mode : MODE_SEQUENCE;
+        Sp.putLong(K_PLAY_MODE, safe);
+    }
+
+    public static String playModeSummary() {
+        int m = playMode();
+        if (m == MODE_REPEAT_ONE) return "单集循环";
+        if (m == MODE_REPEAT_LIST) return "列表循环";
+        return "顺序连播";
+    }
+
+    public static boolean autoRelated() {
+        return Sp.getBool(K_AUTO_RELATED, false);
+    }
+
+    public static void setAutoRelated(boolean on) {
+        Sp.putBool(K_AUTO_RELATED, on);
+    }
+
     /** 播放列表自动播放延迟（秒）；-1 表示关闭。首次读取兼容旧版 auto_next 开关 */
     public static int autoNextSec() {
         String saved = Sp.get(K_AUTO_NEXT_SEC, "");

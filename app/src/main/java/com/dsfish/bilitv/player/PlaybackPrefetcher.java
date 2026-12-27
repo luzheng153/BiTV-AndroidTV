@@ -26,6 +26,8 @@ final class PlaybackPrefetcher {
         int codecPref();
     }
 
+    // 新一条视频 resetForNewItem() 后 videoQns 清空，首次取流请求档位固定回到 DEFAULT_VIDEO_QN；
+    // 预取也必须用同一个请求档位算缓存键，否则切换下一集时预取键与实际请求键不一致（实机已验证）。
     private static final int DEFAULT_VIDEO_QN = PlayerQuality.DEFAULT_VIDEO_QN;
 
     private final AppCompatActivity activity;

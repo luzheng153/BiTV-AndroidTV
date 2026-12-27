@@ -76,6 +76,37 @@ public class PlaylistPagesTest {
         assertEquals(1, pages.size());
     }
 
+    private static BiliApi.Pg pgcEp(int page, long cid, long epId, String title) {
+        BiliApi.Pg g = pg(page, cid, title);
+        g.epId = epId;
+        return g;
+    }
+
+    @Test
+    public void pgcEpisodesLocateByEpIdAndKeepListAcrossEpisodeSwitch() {
+        List<BiliApi.Pg> eps = Arrays.asList(
+                pgcEp(1, 101L, 1001L, "相遇"), pgcEp(2, 102L, 1002L, "告白"), pgcEp(3, 103L, 1003L, "毕业"));
+        PlaylistPages pages = new PlaylistPages();
+        assertTrue(pages.setPgcLoaded(1002L, eps));
+        assertTrue(pages.isSeason());
+        assertEquals(2, pages.curPage());
+        assertTrue(pages.hasNextItem());
+        assertEquals("第3集 毕业", pages.nextItemTitle());
+        assertTrue(pages.fullTitle("某番剧").contains("第2集 告白"));
+
+        // 切到下一集：同一季列表不重建（返回 false），当前集位置更新
+        assertFalse(pages.setPgcLoaded(1003L, eps));
+        assertEquals(3, pages.curPage());
+        assertFalse(pages.hasNextItem());
+
+        // 切到另一季（首集 epId 不同）重新装载
+        List<BiliApi.Pg> nextSeason = Arrays.asList(
+                pgcEp(1, 201L, 2001L, "新季第一集"), pgcEp(2, 202L, 2002L, "新季第二集"));
+        assertTrue(pages.setPgcLoaded(2002L, nextSeason));
+        assertEquals(2, pages.size());
+        assertEquals(2, pages.curPage());
+    }
+
     @Test
     public void clearResetsAllState() {
         PlaylistPages pages = new PlaylistPages();

@@ -12,7 +12,7 @@
         android:layout_height="match_parent"
         android:focusable="true"
         android:focusableInTouchMode="false"
-        app:show_buffering="when_playing"
+        app:show_buffering="never"
         app:use_controller="false" />
 
     <!-- 弹幕层：画在视频上方，不抢焦点 -->
@@ -89,7 +89,7 @@
         android:paddingBottom="6dp"
         android:textSize="20sp"
         android:textColor="#E6FFFFFF"
-        android:background="@drawable/bg_scrim"
+        android:background="@drawable/bg_scrim_light"
         android:focusable="false"
         android:visibility="gone" />
 
@@ -111,7 +111,7 @@
         android:lineSpacingExtra="4dp"
         android:maxLines="4"
         android:textColor="#F2FFFFFF"
-        android:background="@drawable/bg_scrim"
+        android:background="@drawable/bg_scrim_light"
         android:focusable="false"
         android:visibility="gone" />
 
@@ -236,7 +236,7 @@
         android:padding="12dp"
         android:textSize="16sp"
         android:textColor="#CCFFFFFF"
-        android:background="@drawable/bg_scrim"
+        android:background="@drawable/bg_scrim_light"
         android:text="确定 暂停/继续 · 左右快进退 · 下键 选集/相关推荐 · 菜单键 设置 · 连按两次返回退出\n触摸 / 鼠标：点画面暂停 · 双击左右两侧快进退 · 长按开播放列表 · 右键开设置 · 拖底部进度条跳转" />
 
 </FrameLayout>

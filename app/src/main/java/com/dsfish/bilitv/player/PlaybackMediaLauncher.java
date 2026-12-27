@@ -61,7 +61,7 @@ final class PlaybackMediaLauncher {
         }
         quality.setCurrentCodec(codec);
         String bvid = host.getBvid();
-        Sp.putSync("playing", (bvid == null ? "" : bvid) + "|" + host.getCid() + "|" + codec + "|"
+        Sp.putSyncAsync("playing", (bvid == null ? "" : bvid) + "|" + host.getCid() + "|" + codec + "|"
                 + System.currentTimeMillis());
 
         if (!isLive) {

@@ -105,6 +105,28 @@ final class PlaylistPages {
         return true;
     }
 
+    /** 番剧 / 影视整季剧集列表：换集只更新当前集位置，不重置列表与翻页记忆。返回 true 表示列表本身换了。 */
+    boolean setPgcLoaded(long currentEpId, List<BiliApi.Pg> loadedPages) {
+        if (loadedPages == null || loadedPages.isEmpty()) return false;
+        BiliApi.Pg first = loadedPages.get(0);
+        String key = "pgc:" + (first != null ? first.epId : 0) + ":" + loadedPages.size();
+        boolean changedList = !key.equals(pagesBvid) || pages.size() != loadedPages.size();
+        if (changedList) {
+            pagesBvid = key;
+            pages.clear();
+            pages.addAll(loadedPages);
+            curPage = 1;
+        }
+        pagesIsSeason = true;
+        for (BiliApi.Pg g : pages) {
+            if (g != null && g.epId == currentEpId) {
+                curPage = g.page;
+                break;
+            }
+        }
+        return changedList;
+    }
+
     /** 换了一个视频：清空旧分 P 数据。 */
     void clear() {
         pages.clear();

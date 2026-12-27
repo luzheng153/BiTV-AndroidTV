@@ -116,6 +116,48 @@ public final class Diag {
         return sb.toString();
     }
 
+    /**
+     * 导出完整诊断报告到无需任何存储权限的 App 外部私有目录（/sdcard/Android/data/<pkg>/files/diag/）。
+     * 在后台线程调用；返回生成的绝对路径。报告只含版本/机型/播放源/错误摘要/统计/最近日志，绝不包含 Cookie。
+     */
+    public static String exportReport(Context ctx) throws java.io.IOException {
+        StringBuilder sb = new StringBuilder();
+        sb.append("BiTV 诊断报告\n生成时间：")
+                .append(new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(new Date()))
+                .append("\n设备：").append(android.os.Build.MODEL)
+                .append(" (").append(android.os.Build.DEVICE).append(") Android ")
+                .append(android.os.Build.VERSION.RELEASE)
+                .append(" SDK ").append(android.os.Build.VERSION.SDK_INT)
+                .append("\nJava 堆上限：").append(Runtime.getRuntime().maxMemory() / 1024 / 1024).append(" MB")
+                .append("\n\n==== 基础诊断 ====\n").append(summary(ctx))
+                .append("\n\n==== 播放统计 ====\n").append(PlaybackStats.summary())
+                .append("\n\n==== 最近内存日志（最多 150 条 W/E） ====\n")
+                .append(com.dsfish.bilitv.AppLog.recentLines())
+                .append('\n');
+
+        java.io.File dir = ctx.getApplicationContext().getExternalFilesDir("diag");
+        if (dir == null) dir = new java.io.File(ctx.getApplicationContext().getFilesDir(), "diag");
+        if (!dir.exists() && !dir.mkdirs()) {
+            throw new java.io.IOException("无法创建目录 " + dir);
+        }
+        String name = "BiTV-diag-" + new SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(new Date()) + ".txt";
+        java.io.File file = new java.io.File(dir, name);
+        java.io.FileOutputStream fos = null;
+        java.io.OutputStreamWriter writer = null;
+        try {
+            fos = new java.io.FileOutputStream(file);
+            writer = new java.io.OutputStreamWriter(fos, "UTF-8");
+            writer.write(sb.toString());
+            writer.flush();
+        } finally {
+            if (writer != null) try { writer.close(); } catch (Exception ignored) { }
+            else if (fos != null) try { fos.close(); } catch (Exception ignored) { }
+        }
+        String path = file.getAbsolutePath();
+        Sp.put("diag_last_export", path);
+        return path;
+    }
+
     /** 最近 5 条接口错误（时间倒序）；没有新格式记录时退回旧的单条字段。 */
     private static String recentApiErrors() {
         String saved = Sp.get(K_API_RECENT, "");

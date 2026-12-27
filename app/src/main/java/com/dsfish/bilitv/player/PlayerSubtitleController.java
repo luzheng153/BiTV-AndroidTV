@@ -3,6 +3,7 @@ package com.dsfish.bilitv.player;
 import android.app.Activity;
 import android.text.TextUtils;
 import android.view.View;
+import android.view.ViewGroup;
 import android.widget.TextView;
 
 import com.dsfish.bilitv.api.BiliApi;
@@ -39,10 +40,27 @@ final class PlayerSubtitleController {
     PlayerSubtitleController(Activity activity, TextView view) {
         this.activity = activity;
         this.view = view;
+        applyAppearance();
+    }
+
+    /** 应用字幕字号与底部边距（立即生效，不需要重拉字幕）。 */
+    void applyAppearance() {
+        if (view == null) return;
+        view.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, com.dsfish.bilitv.util.SubtitleSettings.sizeSp());
+        ViewGroup.LayoutParams lp = view.getLayoutParams();
+        if (lp instanceof ViewGroup.MarginLayoutParams) {
+            int bottomPx = Math.round(com.dsfish.bilitv.util.SubtitleSettings.bottomMarginDp()
+                    * activity.getResources().getDisplayMetrics().density);
+            ViewGroup.MarginLayoutParams mlp = (ViewGroup.MarginLayoutParams) lp;
+            if (mlp.bottomMargin != bottomPx) {
+                mlp.bottomMargin = bottomPx;
+                view.setLayoutParams(mlp);
+            }
+        }
     }
 
     /** 新视频 / 新分 P / 新番剧集就绪时调用；相同内容不会重复请求。 */
-    void loadFor(String bvid, long cid, long epId, boolean live) {
+    void loadFor(String bvid, long cid, long epId, long aid, boolean live) {
         if (live || view == null) {
             clearAll();
             return;
@@ -57,10 +75,11 @@ final class PlayerSubtitleController {
         final String reqBvid = bvid == null ? "" : bvid;
         final long reqCid = cid;
         final long reqEpId = epId;
+        final long reqAid = aid;
         listJob = Async.go(activity, new Async.Task<List<BiliApi.SubtitleTrack>>() {
             @Override
             public List<BiliApi.SubtitleTrack> run() throws Exception {
-                return BiliApi.subtitleTracks(reqBvid, reqCid, reqEpId);
+                return BiliApi.subtitleTracks(reqBvid, reqCid, reqEpId, reqAid);
             }
         }, new Async.Callback<List<BiliApi.SubtitleTrack>>() {
             @Override
@@ -153,7 +172,7 @@ final class PlayerSubtitleController {
         BiliApi.SubtitleTrack best = null;
         int bestScore = -1;
         for (BiliApi.SubtitleTrack t : tracks) {
-            String lan = t.lan == null ? "" : t.lan.toLowerCase();
+            String lan = t.lan == null ? "" : t.lan.toLowerCase(java.util.Locale.ROOT);
             int score;
             if ("zh-cn".equals(lan) || "zh-hans".equals(lan)) score = 5;
             else if (lan.startsWith("zh")) score = 4;

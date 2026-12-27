@@ -53,7 +53,7 @@ final class LivePlaybackSession implements LiveRecoveryController.Host {
     boolean handlePlaybackError(PlaybackException error) {
         if (engine.quality.getCurrentCodec() == 12 && PlaybackErrorRules.isVideoCodecError(error)) {
             engine.quality.setReloadCodecOverride(7);
-            Sp.putSync("playing", "");
+            Sp.putSyncAsync("playing", "");
             com.dsfish.bilitv.AppLog.w("BiliTV", "live HEVC decode error, retry as AVC");
         }
         recovery.retry(error.errorCode == PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW

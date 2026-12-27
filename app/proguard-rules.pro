@@ -16,6 +16,9 @@
 -keep class com.dsfish.bilitv.player.PauseWatermark { *; }
 -keep class com.dsfish.bilitv.player.ThinProgressBar { *; }
 
+# 原生 MediaSession 回调由系统 MediaSession 通过虚方法分发，保留回调类与方法名
+-keep class * extends android.media.session.MediaSession$Callback { *; }
+
 # PlayerActivity 通过反射读取 ExoPlayer PlayerView.contentFrame。
 -keep class com.google.android.exoplayer2.ui.PlayerView { *; }
 

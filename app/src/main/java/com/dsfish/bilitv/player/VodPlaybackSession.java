@@ -34,29 +34,51 @@ final class VodPlaybackSession implements PlaybackErrorRecovery.Host {
         });
     }
 
+    /** 当前页面内最近一次成功解析的地址快照：回前台/切后台回来时先用它原地恢复，省掉 videoInfo/playurl 往返。 */
+    private PlaybackSource sessionCacheSource;
+    private String sessionCacheBvid = "";
+    private long sessionCacheEpId = -1;
+    private int sessionCacheQn = -1;
+    private int sessionCacheCodec = -1;
+    private boolean sessionCacheDolby = false;
+
     void load(int seq) {
         final String bvid = engine.host.getBvid();
         final long epId = engine.host.getEpId();
         final long cid = engine.host.getCid();
+        final boolean pgc = engine.host.isPgc();
+        final int reqQn = engine.quality.requestQn(false);
+        final int reqCodec = engine.quality.requestCodec();
+        final boolean reqDolby = engine.quality.requestDolby();
         final PlaybackSourceResolver.Request req = new PlaybackSourceResolver.Request(
-                false, engine.host.isPgc(), bvid, engine.host.getRoomId(), epId, cid,
-                engine.quality.requestQn(false), engine.quality.requestCodec(),
-                engine.quality.requestDolby(), null, Collections.<String>emptySet());
+                false, pgc, bvid, engine.host.getRoomId(), epId, cid,
+                reqQn, reqCodec, reqDolby, null, Collections.<String>emptySet());
 
-        String cacheKey = PlaybackSourceResolver.cacheKey(req);
+        final String cacheKey = PlaybackSourceResolver.cacheKey(req);
+        // 首次加载时 cid 常为 0，起播后 session.cid 被回填成真实 cid：用解析后的 oid 比对，保证同一条流能命中
+        boolean sameCid = pgc || cid == 0 || (sessionCacheSource != null && cid == sessionCacheSource.oid);
+        String curBvid = bvid == null ? "" : bvid;
+        if (sessionCacheSource != null && sessionCacheBvid.equals(curBvid)
+                && sessionCacheEpId == epId && sessionCacheQn == reqQn
+                && sessionCacheCodec == reqCodec && sessionCacheDolby == reqDolby && sameCid
+                && (!TextUtils.isEmpty(sessionCacheSource.url) || !TextUtils.isEmpty(sessionCacheSource.vUrl))) {
+            com.dsfish.bilitv.AppLog.i("BiliTV", "session source cache hit (resume/reload without re-resolving)");
+            handleLoaded(seq, sessionCacheSource, req, false);
+            return;
+        }
         PlaybackSource cached = PlaybackPrefetchCache.take(cacheKey);
         if (cached != null && (!TextUtils.isEmpty(cached.url) || !TextUtils.isEmpty(cached.vUrl))) {
             com.dsfish.bilitv.AppLog.i("BiliTV", "prefetch hit " + (engine.host.isPgc() ? "ep=" + epId : bvid)
                     + " cid=" + cid + " qn=" + cached.qn + " codec=" + cached.codec);
             PlaybackStats.recordPrefetchHit();
-            handleLoaded(seq, cached);
+            handleLoaded(seq, cached, req, true);
             return;
         }
 
         engine.sourceLoader.resolve(req, seq, new PlaybackSourceLoader.Listener() {
             @Override
             public void onSourceLoaded(int loadedSeq, PlaybackSource result) {
-                handleLoaded(loadedSeq, result);
+                handleLoaded(loadedSeq, result, req, true);
             }
 
             @Override
@@ -66,17 +88,26 @@ final class VodPlaybackSession implements PlaybackErrorRecovery.Host {
         });
     }
 
-    private void handleLoaded(int seq, PlaybackSource result) {
+    private void handleLoaded(int seq, PlaybackSource result, PlaybackSourceResolver.Request req,
+                              boolean cacheForSession) {
         if (!engine.acceptLoaded(seq, result)) return;
-        engine.host.onSourceMetadata(result);
         if (!engine.quality.isNoDolby() && "DOLBY".equals(result.audioCodec)
                 && !Sp.getBool("dolby_on", false)) {
             engine.quality.setNoDolby(true);
-            result.audioCodec = "AAC";
-            result.aUrl = "";
+            clearSessionSourceCache();
             engine.load(false);
             return;
         }
+        if (cacheForSession) {
+            sessionCacheBvid = req.bvid == null ? "" : req.bvid;
+            sessionCacheEpId = req.epId;
+            // 首次请求 116 可能实际下发 112：起播后 requestQn() 已按 videoQns[qnIndex] 返回 112，这里记实际播放档位对齐
+            sessionCacheQn = result.qn;
+            sessionCacheCodec = req.wantCodec;
+            sessionCacheDolby = req.wantDolby;
+            sessionCacheSource = result;
+        }
+        engine.host.onSourceMetadata(result);
         recovery.onSourceLoaded(result);
         engine.mediaLauncher.play(result.url, result.vUrl, result.aUrl, result.vUrls, result.aUrls,
                 false, result.qn, result.preview, result.accept, result.codec,
@@ -90,14 +121,24 @@ final class VodPlaybackSession implements PlaybackErrorRecovery.Host {
     }
 
     boolean retryVod(String why) {
+        // 断流/卡死重试说明当前缓存地址可能不可靠：下次 load 重新向接口取最新地址
+        clearSessionSourceCache();
         return recovery.retryVod(why);
     }
+
+    private void clearSessionSourceCache() {
+        sessionCacheBvid = "";
+        sessionCacheEpId = -1;
+        sessionCacheSource = null;
+    }
+
 
     void resetRetryCounts() {
         recovery.resetRetryCounts();
     }
 
     void resetForNewItem() {
+        clearSessionSourceCache();
         recovery.resetForNewItem();
     }
 
@@ -106,6 +147,7 @@ final class VodPlaybackSession implements PlaybackErrorRecovery.Host {
     }
 
     void onNetworkChanged() {
+        clearSessionSourceCache();
         recovery.onNetworkChanged();
     }
 
@@ -139,8 +181,9 @@ final class VodPlaybackSession implements PlaybackErrorRecovery.Host {
     }
 
     @Override
-    public ExoPlayer getPlayer() {
-        return engine.host.getPlayer();
+    public long getCurrentPositionMs() {
+        ExoPlayer p = engine.host.getPlayer();
+        return p == null ? -1 : p.getCurrentPosition();
     }
 
     @Override

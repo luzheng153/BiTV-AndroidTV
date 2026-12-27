@@ -2,7 +2,11 @@ package com.dsfish.bilitv.ui;
 
 import android.content.Intent;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.text.Editable;
 import android.text.TextUtils;
+import android.text.TextWatcher;
 import android.view.KeyEvent;
 import android.view.View;
 import android.view.inputmethod.EditorInfo;
@@ -16,7 +20,9 @@ import androidx.annotation.Nullable;
 import androidx.appcompat.app.AppCompatActivity;
 
 import com.dsfish.bilitv.R;
+import com.dsfish.bilitv.api.SearchSuggest;
 import com.dsfish.bilitv.util.Anim;
+import com.dsfish.bilitv.util.Async;
 import com.dsfish.bilitv.util.Sp;
 
 import java.util.ArrayList;
@@ -31,6 +37,8 @@ public class SearchActivity extends AppCompatActivity {
     private static final String SP_HISTORY = "search_history";
     private static final int HISTORY_MAX = 12;
     private static final int HISTORY_PER_ROW = 3;
+    private static final int SUGGEST_PER_ROW = 3;
+    private static final long SUGGEST_DEBOUNCE_MS = 350L;
 
     private EditText input;
     private TextView btnSearch;
@@ -39,6 +47,15 @@ public class SearchActivity extends AppCompatActivity {
     private TextView historyLabel;
     private LinearLayout historyBox;
     private final List<String> history = new ArrayList<>();
+
+    private TextView suggestLabel;
+    private LinearLayout suggestBox;
+    private final List<String> suggestWords = new ArrayList<>();
+    private final List<TextView> suggestChips = new ArrayList<>();
+    private final Handler suggestHandler = new Handler(Looper.getMainLooper());
+    private Async.Job suggestJob;
+    private int suggestSeq = 0;
+    private Runnable pendingSuggest;
 
     @Override
     protected void onCreate(@Nullable Bundle savedInstanceState) {
@@ -52,10 +69,21 @@ public class SearchActivity extends AppCompatActivity {
         btnClearHistory = findViewById(R.id.btn_clear_history);
         historyLabel = findViewById(R.id.history_label);
         historyBox = findViewById(R.id.history_box);
+        suggestLabel = findViewById(R.id.suggest_label);
+        suggestBox = findViewById(R.id.suggest_box);
 
         // 预填上次的关键词
         String last = getIntent().getStringExtra(EXTRA_KEYWORD);
         if (!TextUtils.isEmpty(last)) input.setText(last);
+
+        input.addTextChangedListener(new TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) { }
+            @Override public void onTextChanged(CharSequence s, int start, int before, int count) { }
+            @Override
+            public void afterTextChanged(Editable s) {
+                scheduleSuggest();
+            }
+        });
 
         btnSearch.setOnClickListener(new View.OnClickListener() {
             @Override
@@ -108,14 +136,19 @@ public class SearchActivity extends AppCompatActivity {
                     submit();
                     return true;
                 }
-                // 向下键：收起输入法，焦点移到"开始搜索"按钮
+                // 向下键：收起输入法；有联想词时优先直达第一个联想词，否则去「开始搜索」
                 if (keyCode == KeyEvent.KEYCODE_DPAD_DOWN) {
                     hideIme();
-                    btnSearch.requestFocus();
+                    if (!suggestChips.isEmpty()) {
+                        suggestChips.get(0).requestFocus();
+                    } else {
+                        btnSearch.requestFocus();
+                    }
                     return true;
                 }
-                // 向上键：输入框在第一行，往上没有别的东西（历史词在下方）
+                // 向上键：输入框在第一行，收起输入法即可
                 if (keyCode == KeyEvent.KEYCODE_DPAD_UP) {
+                    hideIme();
                     return true;
                 }
                 return false;
@@ -125,6 +158,168 @@ public class SearchActivity extends AppCompatActivity {
         loadHistory();
         renderHistory();
         input.requestFocus();
+        scheduleSuggest();
+    }
+
+    // ================= 搜索联想 =================
+
+    private String currentTerm() {
+        return input.getText() == null ? "" : input.getText().toString().trim();
+    }
+
+    private void scheduleSuggest() {
+        if (suggestHandler == null) return;
+        suggestHandler.removeCallbacksAndMessages(null);
+        if (suggestJob != null) {
+            suggestJob.cancel();
+            suggestJob = null;
+        }
+        suggestSeq++;
+        final String term = currentTerm();
+        if (term.isEmpty()) {
+            clearSuggest();
+            return;
+        }
+        pendingSuggest = new Runnable() {
+            @Override
+            public void run() {
+                if (isFinishing() || isDestroyed()) return;
+                if (!term.equals(currentTerm())) return;
+                fetchSuggest(term);
+            }
+        };
+        suggestHandler.postDelayed(pendingSuggest, SUGGEST_DEBOUNCE_MS);
+    }
+
+    private void fetchSuggest(final String term) {
+        final int seq = ++suggestSeq;
+        suggestJob = Async.go(this, new Async.Task<List<String>>() {
+            @Override
+            public List<String> run() throws Exception {
+                return SearchSuggest.suggest(term, SearchSuggest.MAX_ITEMS);
+            }
+        }, new Async.Callback<List<String>>() {
+            @Override
+            public void onSuccess(List<String> list) {
+                if (isFinishing() || isDestroyed() || seq != suggestSeq) return;
+                if (!term.equals(currentTerm())) return;
+                renderSuggest(list);
+            }
+
+            @Override
+            public void onError(Exception e) {
+                if (isFinishing() || isDestroyed() || seq != suggestSeq) return;
+                com.dsfish.bilitv.AppLog.i("BiliTV", "search suggest failed: " + e.getMessage());
+                if (!term.equals(lastLoadedSuggestTerm)) renderSuggest(null);
+            }
+        });
+    }
+
+    private String lastLoadedSuggestTerm = "";
+
+    private void clearSuggest() {
+        lastLoadedSuggestTerm = "";
+        suggestWords.clear();
+        suggestChips.clear();
+        if (suggestBox != null) {
+            suggestBox.removeAllViews();
+            suggestBox.setVisibility(View.GONE);
+        }
+        if (suggestLabel != null) suggestLabel.setVisibility(View.GONE);
+        if (btnSearch != null) btnSearch.setNextFocusUpId(R.id.input);
+    }
+
+    /** 刷新联想 chips：3 列网格，显式绑定上下焦点 ID，保证电视遥控器不串行。 */
+    private void renderSuggest(List<String> words) {
+        boolean focusWasInside = false;
+        for (int i = 0; i < suggestChips.size(); i++) {
+            if (suggestChips.get(i).isFocused()) focusWasInside = true;
+        }
+        lastLoadedSuggestTerm = currentTerm();
+        suggestWords.clear();
+        suggestChips.clear();
+        suggestBox.removeAllViews();
+        if (words == null || words.isEmpty()) {
+            suggestBox.setVisibility(View.GONE);
+            suggestLabel.setVisibility(View.GONE);
+            btnSearch.setNextFocusUpId(R.id.input);
+            return;
+        }
+        for (String w : words) {
+            if (!TextUtils.isEmpty(w) && !suggestWords.contains(w)
+                    && suggestWords.size() < SearchSuggest.MAX_ITEMS) {
+                suggestWords.add(w);
+            }
+        }
+        int n = suggestWords.size();
+        if (n == 0) {
+            suggestBox.setVisibility(View.GONE);
+            suggestLabel.setVisibility(View.GONE);
+            btnSearch.setNextFocusUpId(R.id.input);
+            return;
+        }
+
+        int[] ids = new int[n];
+        for (int i = 0; i < n; i++) ids[i] = View.generateViewId();
+        int rowW = getResources().getDisplayMetrics().widthPixels - dp(96);
+        for (int i = 0; i < n; i++) {
+            if (i % SUGGEST_PER_ROW == 0) {
+                LinearLayout row = new LinearLayout(this);
+                row.setOrientation(LinearLayout.HORIZONTAL);
+                LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(
+                        rowW, LinearLayout.LayoutParams.WRAP_CONTENT);
+                if (i > 0) rlp.topMargin = dp(6);
+                suggestBox.addView(row, rlp);
+            }
+            final String kw = suggestWords.get(i);
+            TextView chip = new TextView(this);
+            chip.setId(ids[i]);
+            chip.setText(kw);
+            chip.setTextSize(15);
+            chip.setTextColor(0xFFFFFFFF);
+            chip.setSingleLine(true);
+            chip.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            chip.setGravity(Gravity.CENTER);
+            chip.setPadding(dp(12), dp(9), dp(12), dp(9));
+            chip.setBackgroundResource(R.drawable.bg_tab);
+            chip.setFocusable(true);
+            chip.setFocusableInTouchMode(false);
+            chip.setOnFocusChangeListener(FocusEffect.INSTANCE);
+            if (i < SUGGEST_PER_ROW) chip.setNextFocusUpId(R.id.input);
+            else chip.setNextFocusUpId(ids[i - SUGGEST_PER_ROW]);
+            if (i + SUGGEST_PER_ROW < n) chip.setNextFocusDownId(ids[i + SUGGEST_PER_ROW]);
+            else chip.setNextFocusDownId(R.id.btn_search);
+            chip.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    input.setText(kw);
+                    submit();
+                }
+            });
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0,
+                    LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+            lp.rightMargin = dp(6);
+            ((LinearLayout) suggestBox.getChildAt(i / SUGGEST_PER_ROW)).addView(chip, lp);
+            suggestChips.add(chip);
+
+            boolean rowEnd = (i % SUGGEST_PER_ROW == SUGGEST_PER_ROW - 1) || i == n - 1;
+            if (rowEnd) {
+                int filled = (i % SUGGEST_PER_ROW) + 1;
+                LinearLayout row = (LinearLayout) suggestBox.getChildAt(i / SUGGEST_PER_ROW);
+                for (int k = filled; k < SUGGEST_PER_ROW; k++) {
+                    View gap = new View(this);
+                    gap.setFocusable(false);
+                    LinearLayout.LayoutParams glp = new LinearLayout.LayoutParams(0, 1, 1f);
+                    glp.rightMargin = dp(6);
+                    row.addView(gap, glp);
+                }
+            }
+        }
+        int lastRowStart = ((n - 1) / SUGGEST_PER_ROW) * SUGGEST_PER_ROW;
+        btnSearch.setNextFocusUpId(ids[lastRowStart]);
+        suggestBox.setVisibility(View.VISIBLE);
+        suggestLabel.setVisibility(View.VISIBLE);
+        if (focusWasInside && !suggestChips.isEmpty()) suggestChips.get(0).requestFocus();
     }
 
     // ================= 历史搜索 =================
@@ -251,6 +446,12 @@ public class SearchActivity extends AppCompatActivity {
     }
 
     private void submit() {
+        suggestSeq++;
+        suggestHandler.removeCallbacksAndMessages(null);
+        if (suggestJob != null) {
+            suggestJob.cancel();
+            suggestJob = null;
+        }
         String kw = input.getText().toString().trim();
         if (TextUtils.isEmpty(kw)) {
             Toast.makeText(this, "请输入关键词", Toast.LENGTH_SHORT).show();
@@ -287,6 +488,17 @@ public class SearchActivity extends AppCompatActivity {
             }
         }
         return super.dispatchKeyEvent(event);
+    }
+
+    @Override
+    protected void onDestroy() {
+        suggestSeq++;
+        suggestHandler.removeCallbacksAndMessages(null);
+        if (suggestJob != null) {
+            suggestJob.cancel();
+            suggestJob = null;
+        }
+        super.onDestroy();
     }
 
     @Override

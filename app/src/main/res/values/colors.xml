@@ -12,4 +12,6 @@
     <color name="focus_border">#FFFB7299</color>
     <color name="live_badge">#FFE5423F</color>
     <color name="scrim">#B3000000</color>
+    <!-- 标题 / 右上角时钟 / 开播操作提示专用浅底：约 35% 黑（65% 透光），减轻遮挡 -->
+    <color name="scrim_light">#59000000</color>
 </resources>

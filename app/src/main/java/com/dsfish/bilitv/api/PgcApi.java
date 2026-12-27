@@ -6,7 +6,9 @@ import com.dsfish.bilitv.util.PlaySettings;
 import org.json.JSONArray;
 import org.json.JSONObject;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import com.dsfish.bilitv.api.BiliApi.*;
 import static com.dsfish.bilitv.api.BiliApi.API;
 import static com.dsfish.bilitv.api.BiliApi.REF_WWW;
@@ -15,6 +17,58 @@ import static com.dsfish.bilitv.api.PlayUrlSupport.*;
 import static com.dsfish.bilitv.api.CdnApi.applyCdnPreference;
 
 final class PgcApi {
+
+    /** 整季详情短期内存缓存：详情页看过之后，播放页补 cid/时长/剧集列表与预取下一集直接命中，不重复拉全季。 */
+    private static final long SEASON_CACHE_TTL_MS = 15 * 60 * 1000L;
+    private static final int SEASON_CACHE_MAX = 4;
+
+    private static final class CachedSeason {
+        final Season season;
+        final long expireAt;
+
+        CachedSeason(Season season, long expireAt) {
+            this.season = season;
+            this.expireAt = expireAt;
+        }
+    }
+
+    private static final Map<Long, CachedSeason> SEASON_CACHE =
+            new LinkedHashMap<Long, CachedSeason>(8, 0.75f, true) {
+                @Override
+                protected boolean removeEldestEntry(Map.Entry<Long, CachedSeason> eldest) {
+                    return size() > SEASON_CACHE_MAX;
+                }
+            };
+
+    private static synchronized Season cachedSeasonById(long seasonId) {
+        CachedSeason c = SEASON_CACHE.get(seasonId);
+        if (c == null) return null;
+        if (c.expireAt <= System.currentTimeMillis()) {
+            SEASON_CACHE.remove(seasonId);
+            return null;
+        }
+        return c.season;
+    }
+
+    /** 按单集 epId 在已缓存的几季里查找（详情页按 season_id 缓存、播放页按 ep_id 查询也能命中）。 */
+    private static synchronized Season cachedSeasonByEp(long epId) {
+        long now = System.currentTimeMillis();
+        for (Map.Entry<Long, CachedSeason> e : SEASON_CACHE.entrySet()) {
+            CachedSeason c = e.getValue();
+            if (c == null || c.expireAt <= now || c.season == null) continue;
+            for (Ep ep : c.season.episodes) {
+                if (ep != null && ep.epId == epId) return c.season;
+            }
+        }
+        return null;
+    }
+
+    private static synchronized void cacheSeason(Season s) {
+        if (s == null || s.episodes == null || s.episodes.isEmpty()) return;
+        long key = s.seasonId > 0 ? s.seasonId : -s.episodes.get(0).epId;
+        SEASON_CACHE.put(key, new CachedSeason(s, System.currentTimeMillis() + SEASON_CACHE_TTL_MS));
+    }
+
     /** season_type: 1=番剧 2=影视（首页影视 Tab 用，角标按类型自动标） */
     public static Page pgcRank(int seasonType, int pageNo) throws Exception {
         return pgcRank(seasonType, pageNo, seasonType == 1 ? "番剧" : "影视");
@@ -81,12 +135,21 @@ final class PgcApi {
 
     /** 番剧/影视详情（按 season_id） */
     public static Season pgcSeason(long seasonId) throws Exception {
-        return parseSeason(API + "/pgc/view/web/season?season_id=" + seasonId);
+        if (seasonId <= 0) return parseSeason(API + "/pgc/view/web/season?season_id=" + seasonId);
+        Season cached = cachedSeasonById(seasonId);
+        if (cached != null) return cached;
+        Season s = parseSeason(API + "/pgc/view/web/season?season_id=" + seasonId);
+        cacheSeason(s);
+        return s;
     }
 
     /** 番剧/影视详情（按 ep_id，历史记录里只有 ep_id 时用） */
     public static Season pgcSeasonByEp(long epId) throws Exception {
-        return parseSeason(API + "/pgc/view/web/season?ep_id=" + epId);
+        Season cached = cachedSeasonByEp(epId);
+        if (cached != null) return cached;
+        Season s = parseSeason(API + "/pgc/view/web/season?ep_id=" + epId);
+        cacheSeason(s);
+        return s;
     }
 
     static Season parseSeason(String url) throws Exception {

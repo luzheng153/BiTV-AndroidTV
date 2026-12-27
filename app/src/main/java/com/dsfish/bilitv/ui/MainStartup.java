@@ -22,13 +22,14 @@ final class MainStartup {
     /**
      * 崩溃自愈。
      * 解码器 native 崩溃（SIGSEGV）Java 层完全抓不到，只能靠「起播前落的标记」判断：
-     * PlayerActivity 每次 setMediaSource 前会同步写 playing 标记，正常播满 10 秒或正常退出会清掉。
+     * PlayerActivity 每次 setMediaSource 前会通过后台线程 commit 写 playing 标记，正常播满 10 秒或正常退出会清掉。
      * 启动时标记还在 = 上一轮是异常退出，先把解码退回 AVC，避免同一个视频连续崩。
      */
     static void checkLastPlayCrash(Activity activity) {
+        Sp.awaitSyncWrites();   // playing 标记已改为后台线程同步落盘：读之前先确保已排队的写盘刷完
         String mark = Sp.get("playing", "");
         if (TextUtils.isEmpty(mark)) return;
-        Sp.putSync("playing", "");
+        Sp.putSyncAsync("playing", "");
         com.dsfish.bilitv.AppLog.w("BiliTV", "last play did not finish: " + mark);
         // 偏好没落过盘的按构建默认算（默认 AVC）；只有明确选了 HEVC 时异常退出才需要降级
         if (prefCodec() == 12) {

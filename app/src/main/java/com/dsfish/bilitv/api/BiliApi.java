@@ -158,6 +158,8 @@ public class BiliApi {
         public long durationMs;
         /** 合集（ugc_season）里的一集才会有 bvid；普通分P 为空 */
         public String bvid = "";
+        /** 番剧/影视单集 ep_id（普通分P 为 0） */
+        public long epId;
     }
 
     /**
@@ -393,9 +395,9 @@ public class BiliApi {
         return VideoApi.videoInfo(bvid);
     }
 
-    public static List<SubtitleTrack> subtitleTracks(String bvid, long cid, long epId)
+    public static List<SubtitleTrack> subtitleTracks(String bvid, long cid, long epId, long aid)
             throws Exception {
-        return VideoApi.subtitleTracks(bvid, cid, epId);
+        return VideoApi.subtitleTracks(bvid, cid, epId, aid);
     }
 
     public static List<SubtitleCue> subtitleCues(String url) throws Exception {
