@@ -20,7 +20,6 @@ import com.dsfish.bilitv.api.Http;
 import com.dsfish.bilitv.util.Anim;
 import com.dsfish.bilitv.util.Async;
 import com.dsfish.bilitv.util.PlaySettings;
-import com.dsfish.bilitv.util.Sp;
 import com.google.zxing.BarcodeFormat;
 import com.google.zxing.EncodeHintType;
 import com.google.zxing.MultiFormatWriter;
@@ -48,7 +47,6 @@ public class LoginActivity extends AppCompatActivity {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_login);
 
-        Sp.init(this);
         Http.ensureBuvid();
 
         qrImage = findViewById(R.id.qr_image);

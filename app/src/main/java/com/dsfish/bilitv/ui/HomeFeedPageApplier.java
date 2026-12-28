@@ -36,7 +36,6 @@ final class HomeFeedPageApplier {
             loader.dynOffset = "";
             loader.hisMax = 0;
             loader.hisViewAt = 0;
-            loader.hisBusiness = "";
             loader.hasMore = page.hasMore;   // 空页没有下一页；点空态重试走 retryCurrentList() 重新从第 1 页拉
             loader.firstLoad = true;
             loader.focusListWhenLoaded = false;
@@ -114,7 +113,6 @@ final class HomeFeedPageApplier {
             } catch (Exception ignored) {
             }
             loader.hisViewAt = page.nextViewAt;
-            loader.hisBusiness = page.nextBusiness == null ? "" : page.nextBusiness;
         }
         loader.saveCacheForTab(tab);
 

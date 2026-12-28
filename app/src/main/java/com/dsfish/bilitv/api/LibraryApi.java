@@ -10,6 +10,8 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import com.dsfish.bilitv.api.BiliApi.*;
 import static com.dsfish.bilitv.api.BiliApi.API;
 import static com.dsfish.bilitv.api.BiliApi.REF_WWW;
@@ -152,20 +154,20 @@ final class LibraryApi {
     }
 
 
-    public static Page history(long max, long viewAt, String business) throws Exception {
+    public static Page history(long max, long viewAt) throws Exception {
         Page page = new Page();
         long curMax = max;
         long curViewAt = viewAt;
-        String curBiz = business == null ? "" : business;
 
-        // 云端历史是「游标」翻页：下一页要带上一条目的 max / view_at / business。
-        // 拉到的条目可能全是直播等我们不展示的类型，所以内部多翻几页凑够一屏。
+        // 历史里会混合稿件、番剧和直播，统一按接口返回的时间顺序写入，卡片直接展示
+        // 与 PiliPlus 一致：显式传 type=all（不传 business），按 max / view_at 游标翻页。
+        // 拉到的条目可能全是专栏等不展示的类型，所以最多往后跳过 6 页空页；遇到第一页有可展示条目即返回。
         for (int round = 0; round < 6; round++) {
             Map<String, String> p = new HashMap<>();
+            p.put("type", "all");
             p.put("ps", "20");
             p.put("max", String.valueOf(curMax));
             p.put("view_at", String.valueOf(curViewAt));
-            if (!TextUtils.isEmpty(curBiz)) p.put("business", curBiz);
             JSONObject o = getSignedJson(API + "/x/web-interface/history/cursor", p, REF_WWW);
             JSONObject data = o.optJSONObject("data");
             if (data == null) {
@@ -175,7 +177,6 @@ final class LibraryApi {
             JSONArray arr = data.optJSONArray("list");
             if (arr == null || arr.length() == 0) {
                 page.hasMore = false;
-                if (round == 0) return page;
                 return page;
             }
 
@@ -223,23 +224,40 @@ final class LibraryApi {
                             history.optLong("kid"));
                     if (c.epId <= 0) continue;
                     c.corner = "番剧";
+                } else if ("live".equals(biz)) {
+                    // 直播历史：history.oid 就是直播间号（旧接口部分场景可能给 roomid 或仅给 uri）
+                    long roomId = firstPositive(
+                            history.optLong("oid", 0),
+                            it.optLong("roomid", 0),
+                            it.optLong("room_id", 0));
+                    if (roomId <= 0) roomId = liveRoomIdFromUri(it.optString("uri"));
+                    if (roomId <= 0) continue;
+                    c.type = CardItem.TYPE_LIVE;
+                    c.roomId = roomId;
+                    c.title = firstNonEmpty(it.optString("title"), it.optString("show_title"), "直播间");
+                    c.cover = fixPic(firstNonEmpty(it.optString("cover"), it.optString("cover_url")));
+                    c.author = it.optString("author_name");
+                    c.mid = it.optLong("author_mid");
+                    c.watchAt = firstPositive(it.optLong("view_at", 0), history.optLong("view_at", 0));
+                    c.progressMs = 0;
+                    c.badge = "直播";
+                    c.duration = "";
+                    c.living = it.optInt("live_status", 0) == 1;
                 } else {
-                    // 直播等其余类型不展示
+                    // 专栏、文集等其余类型不展示
                     continue;
                 }
                 page.items.add(c);
             }
 
-            // 游标是个对象（不是数字）：{"max":…,"view_at":…,"business":"archive"}
+            // 游标是个对象（不是数字）：{"max":…,"view_at":…}
             // 老代码当成数字取，永远得到 0，于是只看得到最新的 20 条。
             JSONObject cur = data.optJSONObject("cursor");
             long nextMax = 0;
             long nextViewAt = 0;
-            String nextBiz = "";
             if (cur != null) {
                 nextMax = cur.optLong("max", 0);
                 nextViewAt = cur.optLong("view_at", 0);
-                nextBiz = cur.optString("business");
             } else {
                 // 极少数情况下接口仍返回平铺字段
                 nextMax = data.optLong("cursor", 0);
@@ -247,7 +265,6 @@ final class LibraryApi {
             }
             page.nextOffset = String.valueOf(nextMax);
             page.nextViewAt = nextViewAt;
-            page.nextBusiness = nextBiz;
 
             boolean stuck = nextMax == 0 || nextViewAt == 0
                     || (nextMax == curMax && nextViewAt == curViewAt);
@@ -257,7 +274,6 @@ final class LibraryApi {
             }
             curMax = nextMax;
             curViewAt = nextViewAt;
-            curBiz = nextBiz;
 
             if (!page.items.isEmpty()) {
                 page.hasMore = true;
@@ -266,6 +282,20 @@ final class LibraryApi {
         }
         page.hasMore = curMax != 0 && curViewAt != 0;   // 连续几页都被过滤，留给下次继续
         return page;
+    }
+
+    /** 从直播历史条目的 uri（如 https://live.bilibili.com/12345?...）提取直播间号。 */
+    static long liveRoomIdFromUri(String uri) {
+        if (TextUtils.isEmpty(uri)) return 0;
+        try {
+            Matcher m = Pattern.compile("live\\.bilibili\\.com/(?:blanc/|h5/)?(\\d+)").matcher(uri);
+            if (m.find()) {
+                String id = m.group(1);
+                if (!TextUtils.isEmpty(id)) return Long.parseLong(id);
+            }
+        } catch (Exception ignored) {
+        }
+        return 0;
     }
 
 }

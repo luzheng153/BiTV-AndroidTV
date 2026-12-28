@@ -1,6 +1,7 @@
 package com.dsfish.bilitv.ui;
 
 import android.view.View;
+import android.widget.TextView;
 import android.widget.Toast;
 
 import androidx.appcompat.app.AppCompatActivity;
@@ -186,6 +187,18 @@ final class SettingsPanels {
         final OptionPanel.Group gDmSize = panel.addGroup("弹幕字号", DmSettings.SIZE_NAMES, DmSettings.sizeIndex());
         final OptionPanel.Group gDmAlpha = panel.addGroup("弹幕透明度", DmSettings.ALPHA_NAMES, DmSettings.alphaIndex());
         final OptionPanel.Group gDmMax = panel.addGroup("同屏弹幕上限", DmSettings.MAX_NAMES, DmSettings.maxIndex());
+        final TextView[] dmBlockRow = new TextView[1];
+        dmBlockRow[0] = panel.addAction(DanmakuBlockDialog.actionLabel(), new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                DanmakuBlockDialog.show(activity, new Runnable() {
+                    @Override
+                    public void run() {
+                        DanmakuBlockDialog.bindActionLabel(dmBlockRow[0]);
+                    }
+                });
+            }
+        });
         panel.addNote("同屏达到上限后，新弹幕直接丢弃，不会排队。视频/番剧用弹幕列表，直播用实时长连接。");
 
         return new PanelSpec("弹幕", panel, new Runnable() {

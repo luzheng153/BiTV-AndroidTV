@@ -16,9 +16,7 @@
     <string name="tab_history">历史</string>
 
     <string name="search_hint">按确定键输入搜索关键词</string>
-    <string name="search_empty">未搜到相关内容</string>
     <string name="history_empty">暂无播放历史</string>
-    <string name="history_need_login">播放历史需要登录后查看，按确定键登录</string>
 
     <string name="login_title">扫码登录 B 站</string>
     <string name="login_hint">请使用 B 站手机客户端扫描二维码</string>
@@ -27,9 +25,12 @@
     <string name="login_wait">等待扫码…</string>
     <string name="login_scanned">已扫码，请在手机上确认</string>
 
-    <string name="not_login">未登录，动态需要登录后查看</string>
     <string name="loading">加载中…</string>
     <string name="load_failed">加载失败，按确定键重试</string>
-    <string name="no_more">没有更多了</string>
     <string name="empty_default">暂时没有内容，按确定键重试</string>
+
+    <string name="dm_block_empty">请输入要屏蔽的关键词</string>
+    <string name="dm_block_too_long">关键词太长了（最多 40 个字）</string>
+    <string name="dm_block_duplicate">该关键词已经在屏蔽列表里</string>
+    <string name="dm_block_limit">最多只能设置 50 个屏蔽词</string>
 </resources>

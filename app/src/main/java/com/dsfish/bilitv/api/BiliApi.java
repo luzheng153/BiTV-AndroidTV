@@ -27,8 +27,6 @@ public class BiliApi {
         public boolean hasMore = true;
         /** 历史记录翻页游标 */
         public long nextViewAt = 0;
-        /** 历史记录翻页游标的 business（archive / pgc / live …） */
-        public String nextBusiness = "";
         /** 指定下一页页码（>0 时优先于「当前页+1」，用于跳过空页） */
         public int nextPage = -1;
         /** 总数（>0 表示接口给了总数，收藏夹用它显示「共 N 个视频」） */
@@ -409,6 +407,10 @@ public class BiliApi {
         VideoApi.reportHistory(aid, cid, epid, progressSec);
     }
 
+    public static void reportLiveEntry(long roomId) throws Exception {
+        LiveApi.roomEntryAction(roomId);
+    }
+
     public static String qnName(int qn) {
         return VideoApi.qnName(qn);
     }
@@ -497,8 +499,8 @@ public class BiliApi {
         return LibraryApi.favVideos(mediaId, pn);
     }
 
-    public static Page history(long max, long viewAt, String business) throws Exception {
-        return LibraryApi.history(max, viewAt, business);
+    public static Page history(long max, long viewAt) throws Exception {
+        return LibraryApi.history(max, viewAt);
     }
 
     public static Up upInfo(long mid) throws Exception {

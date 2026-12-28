@@ -143,8 +143,8 @@ public class CardAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
     }
 
     /**
-     * 列表封面：在 1080P 四列网格下卡片约 460×260px，动态封面 400×224px，
-     * 按 480×270 采样并使用 RGB_565，避免把 1080P 原图整张解码进内存。
+     * 列表封面：在 1080P、320dpi 四列网格下卡片封面约 416×234px（208×117dp），
+     * 动态封面 400×224px，按 480×270 采样并使用 RGB_565，避免把 1080P 原图整张解码进内存。
      */
     private static final RequestOptions IMG_OPT = new RequestOptions()
             .override(480, 270)

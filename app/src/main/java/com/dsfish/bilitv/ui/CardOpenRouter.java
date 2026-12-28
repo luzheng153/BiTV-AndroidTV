@@ -29,7 +29,7 @@ final class CardOpenRouter {
             return;
         }
         if (item.isLive()) {
-            PlayerActivity.startLive(activity, item.roomId, item.title);
+            PlayerActivity.startLive(activity, item.roomId, item.title, item.mid);
             return;
         }
         if (item.isPgc()) {

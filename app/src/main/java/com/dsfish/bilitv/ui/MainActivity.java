@@ -84,13 +84,14 @@ public class MainActivity extends AppCompatActivity implements HomeControllerPro
     private boolean resumed = false;
     private PowerManager powerManager;
     private boolean screenInteractiveAtPause = true;
+    /** 从历史 Tab 离开到播放器等页面，返回时刷新一次历史（云端直播历史需重新拉取） */
+    private boolean historyRefreshPending = false;
 
     @Override
     protected void onCreate(@Nullable Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_main);
 
-        Sp.init(this);
         MainStartup.checkLastPlayCrash(this);
         Http.ensureBuvid();
         MainStartup.handleIntent(this);
@@ -249,18 +250,34 @@ public class MainActivity extends AppCompatActivity implements HomeControllerPro
         boolean wokeFromSleep = !screenInteractiveAtPause
                 && (powerManager == null || powerManager.isInteractive());
         screenInteractiveAtPause = true;
+        boolean refreshed = false;
         if (screenOffSeen || networkChangedWhilePaused || wokeFromSleep) {
             screenOffSeen = false;
             networkChangedWhilePaused = false;
             BiliApi.clearNetworkCaches();
             PlayerActivity.clearPrefetchCache();
-            if (feed != null) feed.refreshCurrentTab();
+            if (feed != null) {
+                feed.refreshCurrentTab();
+                refreshed = true;
+            }
+        }
+        if (historyRefreshPending) {
+            historyRefreshPending = false;
+            if (!refreshed && feed != null && tabController != null
+                    && tabController.currentTab() == TAB_HISTORY
+                    && feed.getLoadingTab() != TAB_HISTORY) {
+                feed.refreshCurrentTab();
+            }
         }
     }
 
     @Override
     protected void onPause() {
         resumed = false;
+        if (isUiAlive() && tabController != null
+                && tabController.currentTab() == TAB_HISTORY) {
+            historyRefreshPending = true;
+        }
         screenInteractiveAtPause = powerManager == null || powerManager.isInteractive();
         super.onPause();
     }

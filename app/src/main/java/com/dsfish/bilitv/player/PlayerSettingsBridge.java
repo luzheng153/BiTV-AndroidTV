@@ -88,6 +88,11 @@ final class PlayerSettingsBridge implements PlayerSettingsController.Host {
     }
 
     @Override
+    public void refreshDanmakuBlockFilter() {
+        danmaku.refreshBlockFilter();
+    }
+
+    @Override
     public void applyPlaybackSpeed(int index) {
         if (session.player != null && !session.isLive()) {
             session.player.setPlaybackSpeed(PlaybackSpeed.valueAt(index));

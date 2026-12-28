@@ -14,7 +14,8 @@
         android:paddingLeft="48dp"
         android:paddingRight="48dp"
         android:paddingTop="6dp"
-        android:paddingBottom="4dp">
+        android:paddingBottom="4dp"
+        android:clipToPadding="false">
 
         <!-- 头像区域：UP 主在直播时，头像下方挂一个粉色「正在直播」角标，整块可点进直播间 -->
         <FrameLayout
@@ -162,6 +163,7 @@
             android:layout_height="match_parent"
             android:paddingLeft="48dp"
             android:paddingRight="48dp"
+            android:paddingTop="4dp"
             android:paddingBottom="8dp"
             android:clipToPadding="false"
             android:scrollbars="none"

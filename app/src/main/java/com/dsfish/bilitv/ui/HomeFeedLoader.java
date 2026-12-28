@@ -64,7 +64,6 @@ final class HomeFeedLoader {
     /** 搜索关键词、历史翻页游标 */
     long hisMax = 0;
     long hisViewAt = 0;
-    String hisBusiness = "";
     /** 在最后一行按下键触发了加载：数据回来后自动往下翻一行 */
     boolean pendingDownAfterLoad = false;
     /** 在飞的列表 / 收藏夹请求：切 Tab、换分类或页面销毁时立刻取消 */
@@ -129,7 +128,6 @@ final class HomeFeedLoader {
         dynOffset = "";
         hisMax = 0;
         hisViewAt = 0;
-        hisBusiness = "";
         hasMore = true;
         firstLoad = true;
     }
@@ -155,7 +153,6 @@ final class HomeFeedLoader {
         dynOffset = "";
         hisMax = 0;
         hisViewAt = 0;
-        hisBusiness = "";
         hasMore = true;
         firstLoad = true;
         focusListWhenLoaded = focusList;
@@ -198,7 +195,6 @@ final class HomeFeedLoader {
         dynOffset = "";
         hisMax = 0;
         hisViewAt = 0;
-        hisBusiness = "";
         hasMore = true;
         firstLoad = false;
         focusListWhenLoaded = false;
@@ -274,7 +270,6 @@ final class HomeFeedLoader {
         dynOffset = c.nextOffset == null ? "" : c.nextOffset;
         hisMax = c.hisMax;
         hisViewAt = c.hisViewAt;
-        hisBusiness = c.hisBusiness == null ? "" : c.hisBusiness;
         firstLoad = false;
         restoringCache = true;
         refreshingCache = false;
@@ -300,7 +295,6 @@ final class HomeFeedLoader {
         c.nextOffset = dynOffset;
         c.hisMax = hisMax;
         c.hisViewAt = hisViewAt;
-        c.hisBusiness = hisBusiness;
         cacheStore.put(cacheKeyForCurrentTab(), c);
     }
 
@@ -421,12 +415,11 @@ final class HomeFeedLoader {
         final String offset = refreshFirstPage ? "" : dynOffset;
         final long hMax = refreshFirstPage ? 0 : hisMax;
         final long hViewAt = refreshFirstPage ? 0 : hisViewAt;
-        final String hBiz = refreshFirstPage ? "" : hisBusiness;
         // 列表代际：切 Tab / 换分类 / 换排序 / 换频道后，旧请求回来对不上就整份丢弃
         final int lSeq = listSeq;
         // 请求参数在发起请求时锁定成快照，后台线程不再直接读会被主线程改的字段
         final HomeFeedQuery query = HomeFeedQuery.capture(
-                tab, pn, offset, hMax, hViewAt, hBiz, controllers);
+                tab, pn, offset, hMax, hViewAt, controllers);
 
         if (listJob != null) listJob.cancel();
         listJob = Async.go(activity, new Async.Task<BiliApi.Page>() {

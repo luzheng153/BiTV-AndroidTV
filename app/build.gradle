@@ -1,12 +1,14 @@
 apply plugin: 'com.android.application'
 
-def appVersionName = '4.3.6'
+def appVersionName = '4.3.9'
 
-// 独立签名（keystore.properties + keystore/bilitv.jks）；文件不存在时退回 debug 签名
+// 独立签名：工程根目录 keystore.properties 指向私有 keystore 文件；文件不存在时打印警告并退回 debug 签名
 def keystorePropsFile = rootProject.file('keystore.properties')
 def keystoreProps = new Properties()
 if (keystorePropsFile.exists()) {
     keystoreProps.load(new FileInputStream(keystorePropsFile))
+} else {
+    logger.warn('BiTV: 未找到 keystore.properties，Release 将回退使用本机 debug 签名（跨机器打包无法互相覆盖安装）')
 }
 
 android {
@@ -19,7 +21,7 @@ android {
         minSdk 23
         targetSdk 28
         // 版本号从 1.2 起正式标注（1.0 / 1.1 是 GitHub 上的旧包，未写入界面）
-        versionCode 60
+        versionCode 63
         versionName appVersionName
 
         // 默认视频编码：默认 AVC（兼容性更稳）；带 -Pcodec=hevc 出「默认 HEVC」版
@@ -73,8 +75,11 @@ android {
     }
 
     lintOptions {
-        abortOnError false
-        checkReleaseBuilds false
+        // targetSdk 28 为兼容 Android 6 盒子保留，仅屏蔽 Google Play 的 targetSdk 过期政策检查；
+        // 其余 Fatal/Error（如 NewApi 低版本系统方法误调用）恢复构建期拦截
+        disable 'ExpiredTargetSdkVersion'
+        abortOnError true
+        checkReleaseBuilds true
     }
 }
 

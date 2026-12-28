@@ -19,7 +19,7 @@ import java.util.List;
  * 兜底：https://comment.bilibili.com/<cid>.xml。
  * 另外手写了一个极简 protobuf 读取器（DmSegMobileReply），接口哪天改成 protobuf 也能直接用。
  *
- * oid 用视频/剧集的 cid。直播弹幕是 WebSocket 长连接协议，本 App 不支持。
+ * oid 用视频/剧集的 cid。点播弹幕走本类；直播弹幕是 WebSocket 长连接协议，由 LiveDanmaku 单独处理。
  */
 public class Danmaku {
 

@@ -60,14 +60,13 @@ public class HomeFeedQueryTest {
     public void recommendSnapshotLocksRequestParametersWithoutTouchingControllers() {
         HomeControllerProvider controllers = new NoTouchControllers();
         HomeFeedQuery q = HomeFeedQuery.capture(
-                MainActivity.TAB_RCMD, 3, "offset-x", 100L, 200L, "biz", controllers);
+                MainActivity.TAB_RCMD, 3, "offset-x", 100L, 200L, controllers);
 
         assertEquals(MainActivity.TAB_RCMD, q.tab);
         assertEquals(3, q.pageNo);
         assertEquals("offset-x", q.offset);
         assertEquals(100L, q.hisMax);
         assertEquals(200L, q.hisViewAt);
-        assertEquals("biz", q.hisBusiness);
         assertEquals(-1, q.liveParentIdx);
         assertEquals(0, q.liveChildIdx);
         assertNull(q.liveAreas);
@@ -88,7 +87,7 @@ public class HomeFeedQueryTest {
     public void nonRankAndNonHotQueriesShortCircuitWithoutTouchingControllers() {
         HomeControllerProvider controllers = new NoTouchControllers();
         HomeFeedQuery q = HomeFeedQuery.capture(
-                MainActivity.TAB_RCMD, 1, "", 0L, 0L, "", controllers);
+                MainActivity.TAB_RCMD, 1, "", 0L, 0L, controllers);
         assertFalse(q.rankStale(controllers));
         assertFalse(q.hotStale(controllers));
     }

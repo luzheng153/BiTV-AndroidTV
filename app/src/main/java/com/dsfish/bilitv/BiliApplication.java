@@ -7,6 +7,7 @@ import com.bumptech.glide.GlideBuilder;
 import com.bumptech.glide.load.engine.bitmap_recycle.LruBitmapPool;
 import com.bumptech.glide.load.engine.cache.InternalCacheDiskCacheFactory;
 import com.bumptech.glide.load.engine.cache.LruResourceCache;
+import com.dsfish.bilitv.util.Sp;
 
 /**
  * 给电视盒子设置明确的 Glide 缓存上限，避免默认按堆比例分配过大缓存，
@@ -22,6 +23,8 @@ public class BiliApplication extends Application {
     @Override
     public void onCreate() {
         super.onCreate();
+        // 全局偏好统一在应用进程启动时初始化，避免依赖各 Activity 重复调用
+        Sp.init(this);
         GlideBuilder builder = new GlideBuilder()
                 .setMemoryCache(new LruResourceCache(MEMORY_CACHE_BYTES))
                 .setBitmapPool(new LruBitmapPool(BITMAP_POOL_BYTES))

@@ -23,7 +23,6 @@ import com.dsfish.bilitv.model.CardItem;
 import com.dsfish.bilitv.player.PlayerActivity;
 import com.dsfish.bilitv.util.Anim;
 import com.dsfish.bilitv.util.Async;
-import com.dsfish.bilitv.util.Sp;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -90,7 +89,6 @@ public class SeasonActivity extends AppCompatActivity {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_season);
 
-        Sp.init(this);
         Http.ensureBuvid();
 
         seasonId = getIntent().getLongExtra(EXTRA_SEASON, 0);

@@ -18,6 +18,7 @@ import androidx.appcompat.app.AppCompatActivity;
 import com.dsfish.bilitv.R;
 import com.dsfish.bilitv.api.BiliApi;
 import com.dsfish.bilitv.util.Anim;
+import com.dsfish.bilitv.util.Async;
 import com.dsfish.bilitv.util.DmSettings;
 import com.dsfish.bilitv.util.NetworkMonitor;
 import com.dsfish.bilitv.util.PlaybackStats;
@@ -109,10 +110,16 @@ public class PlayerActivity extends AppCompatActivity {
     }
 
     public static void startLive(Context c, long roomId, String title) {
+        startLive(c, roomId, title, 0);
+    }
+
+    /** 直播入口；mid>0 时播放中按上键可进入 UP 主空间 */
+    public static void startLive(Context c, long roomId, String title, long mid) {
         Intent i = new Intent(c, PlayerActivity.class);
         i.putExtra(EXTRA_MODE, PlayerSession.MODE_LIVE);
         i.putExtra(EXTRA_ROOM, roomId);
         i.putExtra(EXTRA_TITLE, title);
+        if (mid > 0) i.putExtra(EXTRA_MID, mid);
         c.startActivity(i);
         Anim.open(c, Anim.NONE);
     }
@@ -139,8 +146,6 @@ public class PlayerActivity extends AppCompatActivity {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_player);
 
-        Sp.init(this);
-
         View root = findViewById(android.R.id.content);
         playerView = findViewById(R.id.player_view);
         final TextView tipText = findViewById(R.id.tip_text);
@@ -164,6 +169,18 @@ public class PlayerActivity extends AppCompatActivity {
         session.upMid = intent.getLongExtra(EXTRA_MID, 0);
         session.cid = intent.getLongExtra(EXTRA_CID, 0);
         long resumeMs = intent.getLongExtra(EXTRA_RESUME_MS, 0);
+
+        // 进入直播间时向 B 站上报观看记录（写入云端历史）；失败不影响播放
+        if (session.isLive() && session.roomId > 0 && Sp.isLogin()) {
+            final long liveRoomId = session.roomId;
+            Async.fire(new Async.Task<Void>() {
+                @Override
+                public Void run() throws Exception {
+                    BiliApi.reportLiveEntry(liveRoomId);
+                    return null;
+                }
+            });
+        }
 
         // 解码方式：主页「设置」或播放菜单里改过就记住；没改过按构建默认
         // （默认 AVC，-Pcodec=hevc 出默认 HEVC 版，与 BuildConfig.PREFER_HEVC 一致）

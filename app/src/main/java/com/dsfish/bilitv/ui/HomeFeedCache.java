@@ -20,7 +20,6 @@ final class HomeFeedCache {
         String nextOffset = "";
         long hisMax;
         long hisViewAt;
-        String hisBusiness = "";
     }
 
     private static final int CACHE_MAX_ENTRIES = 12;

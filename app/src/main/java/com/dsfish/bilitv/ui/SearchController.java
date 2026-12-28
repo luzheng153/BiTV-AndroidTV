@@ -59,12 +59,7 @@ final class SearchController {
                     selectSearchType(st);
                 }
             });
-            tv.setOnFocusChangeListener(new View.OnFocusChangeListener() {
-                @Override
-                public void onFocusChange(View v, boolean hasFocus) {
-                    FocusEffect.INSTANCE.onFocusChange(v, hasFocus);
-                }
-            });
+            tv.setOnFocusChangeListener(FocusEffect.SCALE_ONLY);
         }
         updateSearchTabStyle();
 
@@ -82,12 +77,7 @@ final class SearchController {
                     selectSearchOrder(so);
                 }
             });
-            tv.setOnFocusChangeListener(new View.OnFocusChangeListener() {
-                @Override
-                public void onFocusChange(View v, boolean hasFocus) {
-                    FocusEffect.INSTANCE.onFocusChange(v, hasFocus);
-                }
-            });
+            tv.setOnFocusChangeListener(FocusEffect.SCALE_ONLY);
         }
         updateSearchOrderStyle();
     }

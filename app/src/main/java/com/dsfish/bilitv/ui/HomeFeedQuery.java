@@ -15,7 +15,6 @@ final class HomeFeedQuery {
     final String offset;
     final long hisMax;
     final long hisViewAt;
-    final String hisBusiness;
 
     final int liveParentIdx;
     final int liveChildIdx;
@@ -33,7 +32,7 @@ final class HomeFeedQuery {
     final String rankLabel;
 
     private HomeFeedQuery(int tab, int pageNo, String offset,
-                          long hisMax, long hisViewAt, String hisBusiness,
+                          long hisMax, long hisViewAt,
                           int liveParentIdx, int liveChildIdx, List<BiliApi.LiveArea> liveAreas,
                           String searchKeyword, int searchType, int searchOrder,
                           int hotMode, int hotSeq, int hotSeriesNumber,
@@ -43,7 +42,6 @@ final class HomeFeedQuery {
         this.offset = offset;
         this.hisMax = hisMax;
         this.hisViewAt = hisViewAt;
-        this.hisBusiness = hisBusiness;
         this.liveParentIdx = liveParentIdx;
         this.liveChildIdx = liveChildIdx;
         this.liveAreas = liveAreas;
@@ -61,7 +59,7 @@ final class HomeFeedQuery {
     }
 
     static HomeFeedQuery capture(int tab, int pageNo, String offset,
-                                 long hisMax, long hisViewAt, String hisBusiness,
+                                 long hisMax, long hisViewAt,
                                  HomeControllerProvider controllers) {
         // 只读取当前 Tab 需要的控制器：推荐首屏不应为了生成参数快照而创建直播 / 热门 / 排行 / 搜索菜单
         int lParentIdx = -1;
@@ -101,7 +99,7 @@ final class HomeFeedQuery {
         int rKind = (rIdx >= 0 && rIdx < RankController.KIND.length) ? RankController.KIND[rIdx] : 0;
         int rVal = (rIdx >= 0 && rIdx < RankController.VALUE.length) ? RankController.VALUE[rIdx] : 0;
         String rLabel = (rIdx >= 0 && rIdx < RankController.NAMES.length) ? RankController.NAMES[rIdx] : "";
-        return new HomeFeedQuery(tab, pageNo, offset, hisMax, hisViewAt, hisBusiness,
+        return new HomeFeedQuery(tab, pageNo, offset, hisMax, hisViewAt,
                 lParentIdx, lChildIdx, lAreas, sKeyword, sType, sOrder,
                 hMode, hSeq, hNumber, rSeq, rIdx, rKind, rVal, rLabel);
     }
@@ -144,7 +142,7 @@ final class HomeFeedQuery {
                 return BiliApi.search(searchKeyword, SearchController.TYPES[searchType],
                         SearchController.ORDERS[searchOrder], pageNo);
             case MainActivity.TAB_HISTORY:
-                return BiliApi.history(hisMax, hisViewAt, hisBusiness);
+                return BiliApi.history(hisMax, hisViewAt);
             default:
                 return new BiliApi.Page();
         }

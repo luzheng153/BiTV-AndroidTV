@@ -23,7 +23,6 @@ import com.dsfish.bilitv.model.CardItem;
 import com.dsfish.bilitv.player.PlayerActivity;
 import com.dsfish.bilitv.util.Anim;
 import com.dsfish.bilitv.util.Async;
-import com.dsfish.bilitv.util.Sp;
 
 /**
  * 某个收藏夹里的视频列表（2.2 新增）。
@@ -65,7 +64,6 @@ public class FavActivity extends AppCompatActivity {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_fav);
 
-        Sp.init(this);
         Http.ensureBuvid();
 
         mediaId = getIntent().getLongExtra(EXTRA_MEDIA_ID, 0);

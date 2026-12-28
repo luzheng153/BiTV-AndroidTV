@@ -21,8 +21,10 @@ import okhttp3.ConnectionPool;
 import okhttp3.Dns;
 import okhttp3.FormBody;
 import okhttp3.HttpUrl;
+import okhttp3.MediaType;
 import okhttp3.OkHttpClient;
 import okhttp3.Request;
+import okhttp3.RequestBody;
 import okhttp3.Response;
 import okhttp3.ResponseBody;
 import java.io.Closeable;
@@ -249,7 +251,15 @@ public class Http {
                             byte[] buf = new byte[4096];
                             while (!inf.finished()) {
                                 int n = inf.inflate(buf);
-                                if (n == 0) break;
+                                if (n == 0) {
+                                    // needsInput/needsDictionary 说明输入流不完整或需要字典，
+                                    // 不能静默返回半截解压结果，抛异常交给外层回退处理
+                                    if (inf.needsInput() || inf.needsDictionary()) {
+                                        throw new IOException("raw deflate incomplete: needsInput=" + inf.needsInput()
+                                                + " needsDictionary=" + inf.needsDictionary());
+                                    }
+                                    throw new IOException("raw deflate inflate stalled");
+                                }
                                 bos.write(buf, 0, n);
                             }
                             return bos.toByteArray();
@@ -350,6 +360,24 @@ public class Http {
             ResponseBody body = resp.body();
             if (body == null) return "";
             return body.string();
+        } finally {
+            resp.close();
+        }
+    }
+
+    /** POST JSON（直播进入房间上报等接口用，Cookie 与 Origin 自动带上） */
+    public static String postJson(String url, String referer, String json) throws IOException {
+        RequestBody body = RequestBody.create(
+                MediaType.parse("application/json; charset=utf-8"),
+                json == null ? "{}" : json);
+        Request.Builder rb = apiRequest(url, referer, true)
+                .header("Content-Type", "application/json")
+                .post(body);
+        BoundResponse resp = executeBound(client().newCall(rb.build()));
+        try {
+            if (!resp.isSuccessful()) throw new IOException("HTTP " + resp.code());
+            ResponseBody respBody = resp.body();
+            return respBody == null ? "" : respBody.string();
         } finally {
             resp.close();
         }

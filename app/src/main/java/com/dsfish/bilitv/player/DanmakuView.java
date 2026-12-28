@@ -13,6 +13,7 @@ import android.util.TypedValue;
 import android.view.View;
 
 import com.dsfish.bilitv.api.Danmaku;
+import com.dsfish.bilitv.util.DanmakuBlockSettings;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -184,6 +185,23 @@ public class DanmakuView extends View {
         invalidate();
     }
 
+    /**
+     * 屏蔽词变化后立即剔除已在屏上的命中弹幕；
+     * 尚未上屏的弹幕会在 update / prefetch 时按最新列表跳过，原始数据保留，
+     * 删除关键词后后续弹幕可正常恢复显示。
+     */
+    public void refreshBlockFilter() {
+        boolean changed = false;
+        for (int i = active.size() - 1; i >= 0; i--) {
+            Active a = active.get(i);
+            if (a.item != null && DanmakuBlockSettings.isBlocked(a.item.text)) {
+                releaseActiveRef(active.remove(i).ref);
+                changed = true;
+            }
+        }
+        if (changed) invalidateDanmaku();
+    }
+
     public boolean isEnabled() {
         return enabled;
     }
@@ -291,6 +309,7 @@ public class DanmakuView extends View {
         while (nextIndex < all.size() && all.get(nextIndex).timeMs <= pos) {
             Danmaku.Item it = all.get(nextIndex++);
             if (it.text == null || it.text.isEmpty()) continue;
+            if (DanmakuBlockSettings.isBlocked(it.text)) continue;   // 命中屏蔽词，直接跳过
             if (active.size() >= maxCount) continue;   // 达到上限，丢弃
             if (spawn(it, pos)) changed = true;
         }
@@ -316,6 +335,7 @@ public class DanmakuView extends View {
             Danmaku.Item it = all.get(i);
             if (it.timeMs > pos + PREFETCH_AHEAD_MS) break;
             if (it.text == null || it.text.isEmpty()) continue;
+            if (DanmakuBlockSettings.isBlocked(it.text)) continue;
             final String text;
             final int color;
             final String key;

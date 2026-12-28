@@ -5,6 +5,7 @@ import android.app.Activity;
 import com.dsfish.bilitv.api.Danmaku;
 import com.dsfish.bilitv.api.LiveDanmaku;
 import com.dsfish.bilitv.util.Async;
+import com.dsfish.bilitv.util.DanmakuBlockSettings;
 import com.dsfish.bilitv.util.DmSettings;
 
 import java.util.ArrayList;
@@ -99,6 +100,10 @@ final class PlayerDanmakuController {
 
     void applySettings(boolean on, int sizeSp, int alpha, int max) {
         if (view != null) view.applySettings(on, sizeSp, alpha, max);
+    }
+
+    void refreshBlockFilter() {
+        if (view != null) view.refreshBlockFilter();
     }
 
     void update(long pos) {
@@ -315,6 +320,8 @@ final class PlayerDanmakuController {
             public void onDanmaku(String text, int mode, int color) {
                 // 校验来源：旧连接已 stop/reconnect 后的迟到回调直接丢弃，不污染当前房间队列
                 if (liveDanmaku != client || text == null || text.isEmpty()) return;
+                // 命中屏蔽词的直播弹幕直接丢弃，不入队也不占内存
+                if (DanmakuBlockSettings.isBlocked(text)) return;
                 Danmaku.Item it = new Danmaku.Item();
                 it.timeMs = android.os.SystemClock.elapsedRealtime() - liveClockStart;
                 it.mode = mode;

@@ -15,3 +15,8 @@ local.properties
 
 # R8 mapping（本地排错用，不随源码上传）
 mapping/
+
+# 签名私钥与密码配置（仅本机使用，不上传公开仓库）
+keystore.properties
+*.jks
+*.keystore

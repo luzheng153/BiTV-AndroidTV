@@ -112,7 +112,6 @@ public class SpaceActivity extends AppCompatActivity {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_space);
 
-        Sp.init(this);
         Http.ensureBuvid();
         lastLoginState = Sp.isLogin();
 
@@ -534,7 +533,7 @@ public class SpaceActivity extends AppCompatActivity {
                 faceBox.setOnClickListener(new View.OnClickListener() {
                     @Override
                     public void onClick(View v) {
-                        PlayerActivity.startLive(SpaceActivity.this, liveRoomId, liveTitle);
+                        PlayerActivity.startLive(SpaceActivity.this, liveRoomId, liveTitle, mid);
                     }
                 });
             }

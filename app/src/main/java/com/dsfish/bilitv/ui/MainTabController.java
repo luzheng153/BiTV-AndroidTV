@@ -87,7 +87,7 @@ final class MainTabController {
                     switchTab(idx, false, true);
                 }
             });
-            tabs[i].setOnFocusChangeListener(FocusEffect.INSTANCE);
+            tabs[i].setOnFocusChangeListener(FocusEffect.SCALE_ONLY);
         }
     }
 
@@ -272,7 +272,8 @@ final class MainTabController {
             next = cand;
             break;
         }
-        switchTab(next, true);
+        // 焦点留在新 Tab 上，不让列表恢复/加载完成后的自动聚焦再把焦点抢进网格
+        switchTab(next, false);
         TextView nt = tabView(next);
         if (nt != null) nt.requestFocus();
     }

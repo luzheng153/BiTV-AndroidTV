@@ -93,6 +93,7 @@
             android:layout_height="match_parent"
             android:paddingLeft="48dp"
             android:paddingRight="48dp"
+            android:paddingTop="4dp"
             android:paddingBottom="24dp"
             android:clipToPadding="false"
             android:scrollbars="none"

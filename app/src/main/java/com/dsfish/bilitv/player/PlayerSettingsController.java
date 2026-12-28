@@ -6,11 +6,13 @@ import android.view.KeyEvent;
 import android.view.View;
 import android.view.WindowManager;
 import android.widget.Button;
+import android.widget.TextView;
 
 import androidx.appcompat.app.AlertDialog;
 
 import com.dsfish.bilitv.R;
 import com.dsfish.bilitv.api.BiliApi;
+import com.dsfish.bilitv.ui.DanmakuBlockDialog;
 import com.dsfish.bilitv.ui.OptionPanel;
 import com.dsfish.bilitv.util.AspectSettings;
 import com.dsfish.bilitv.util.DmSettings;
@@ -48,6 +50,9 @@ final class PlayerSettingsController {
         void applyAspect();
 
         void applyDanmakuSettings();
+
+        /** 屏蔽词变化后立即从当前活跃弹幕中剔除命中项 */
+        void refreshDanmakuBlockFilter();
 
         void applyPlaybackSpeed(int index);
 
@@ -168,6 +173,19 @@ final class PlayerSettingsController {
         final OptionPanel.Group gDmSize = panel.addGroup("弹幕字号", DmSettings.SIZE_NAMES, DmSettings.sizeIndex());
         final OptionPanel.Group gDmAlpha = panel.addGroup("弹幕透明度", DmSettings.ALPHA_NAMES, DmSettings.alphaIndex());
         final OptionPanel.Group gDmMax = panel.addGroup("同屏弹幕上限", DmSettings.MAX_NAMES, DmSettings.maxIndex());
+        final TextView[] dmBlockRow = new TextView[1];
+        dmBlockRow[0] = panel.addAction(DanmakuBlockDialog.actionLabel(), new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                DanmakuBlockDialog.show(context, new Runnable() {
+                    @Override
+                    public void run() {
+                        DanmakuBlockDialog.bindActionLabel(dmBlockRow[0]);
+                        host.refreshDanmakuBlockFilter();
+                    }
+                });
+            }
+        });
         panel.addNote(isLive
                 ? "直播弹幕走实时长连接，直播重载或网络切换后会自动重连。"
                 : "同屏达到上限后，新弹幕直接丢弃，不会排队。");

@@ -268,4 +268,26 @@ final class LiveApi {
                 getSignedJson(LIVE_API + "/xlive/web-room/v2/index/getRoomPlayInfo", p, REF_LIVE),
                 preferCodec);
     }
+
+    /**
+     * 上报进入直播间，写入 B 站云端观看历史（PiliPlus 同款 roomEntryAction）。
+     * 已登录且带 bili_jct 时才发；失败不影响播放。
+     */
+    public static void roomEntryAction(long roomId) throws Exception {
+        if (roomId <= 0 || !Sp.isLogin()) return;
+        String csrf = cookieValue("bili_jct");
+        if (TextUtils.isEmpty(csrf)) return;
+        JSONObject body = new JSONObject();
+        body.put("room_id", roomId);
+        body.put("platform", "pc");
+        String url = LIVE_API + "/xlive/web-room/v1/index/roomEntryAction?csrf=" + csrf;
+        String resp = Http.postJson(url, REF_LIVE, body.toString());
+        if (TextUtils.isEmpty(resp)) return;
+        JSONObject o = new JSONObject(resp);
+        int code = o.optInt("code", 0);
+        if (code != 0) {
+            com.dsfish.bilitv.AppLog.w("BiliTV", "roomEntryAction fail code=" + code
+                    + " " + o.optString("message"));
+        }
+    }
 }

@@ -67,6 +67,8 @@ public class OptionPanel {
     private TextView firstFocus;
     /** 面板里最后一行（分组选项或菜单项），用来把「下键」指到底部按钮 */
     private TextView lastRow;
+    /** 最后一行是否为 addAction 菜单项（无分组的纯菜单面板，或菜单项排在分组之后） */
+    private boolean lastIsAction;
 
     public OptionPanel(Context ctx) {
         this.ctx = ctx;
@@ -80,6 +82,15 @@ public class OptionPanel {
     /** 放进 AlertDialog 的 setView */
     public View view() {
         return scroll;
+    }
+
+    /** 清空面板内容，供需要原地重建菜单项的弹窗复用同一个 AlertDialog。 */
+    public void clear() {
+        root.removeAllViews();
+        groups.clear();
+        firstFocus = null;
+        lastRow = null;
+        lastIsAction = false;
     }
 
     /** 弹窗显示后调用，让第一项拿到焦点 */
@@ -112,6 +123,12 @@ public class OptionPanel {
 
     /** 从底部按钮按上键回来时，落到最后一组的选中项 */
     public void requestLastFocus() {
+        // 最后一行是菜单项（无分组或菜单项排在分组之后）时优先落到菜单项，
+        // 否则从底部按钮按上键会跳过最后的菜单项
+        if (lastIsAction && lastRow != null) {
+            lastRow.requestFocus();
+            return;
+        }
         for (int i = groups.size() - 1; i >= 0; i--) {
             Group g = groups.get(i);
             if (!g.rows.isEmpty()) {
@@ -119,6 +136,7 @@ public class OptionPanel {
                 return;
             }
         }
+        if (lastRow != null) lastRow.requestFocus();
     }
 
     public Group addGroup(String title, String[] items, int selected) {
@@ -147,7 +165,10 @@ public class OptionPanel {
             firstFocus = g.rows.get(g.selected);
         }
         groups.add(g);
-        if (!g.rows.isEmpty()) lastRow = g.rows.get(g.rows.size() - 1);
+        if (!g.rows.isEmpty()) {
+            lastRow = g.rows.get(g.rows.size() - 1);
+            lastIsAction = false;
+        }
         refresh();
         return g;
     }
@@ -170,6 +191,7 @@ public class OptionPanel {
         });
         root.addView(row);
         lastRow = row;
+        lastIsAction = true;
         if (firstFocus == null) firstFocus = row;
         return row;
     }
