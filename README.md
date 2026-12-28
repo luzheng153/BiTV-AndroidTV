@@ -119,16 +119,6 @@ gradle --no-daemon --max-workers=2 testDebugUnitTest assembleRelease
 - 单元测试：47 个测试类、200 个 `@Test` 用例。
 - Release APK 输出：`app/build/outputs/apk/release/app-release.apk`。
 - Release 已开启 R8 混淆与资源压缩，APK 约 2.8 MB；构建后自动导出 `mapping/BiTV-v4.3.9-mapping.txt` 用于还原崩溃堆栈。
-- 签名配置：将固定私钥放在工程外（如 `mytv_build/bitv-release.keystore`），在工程根目录创建 `keystore.properties`（该文件与 `*.keystore` 已被 `.gitignore` 忽略，勿打进源码压缩包）：
-
-  ```properties
-  storeFile=C:/path/to/bitv-release.keystore
-  storePassword=你的库密码
-  keyAlias=你的别名
-  keyPassword=你的密钥密码
-  ```
-
-  只要不同机器使用同一个 keystore 文件，打出的 Release 包证书指纹一致、可直接覆盖安装；未配置 `keystore.properties` 时会打印警告并回退到本机 debug 签名（跨机器无法覆盖安装）。
 - Lint 配置：已单独屏蔽 `ExpiredTargetSdkVersion`（保留 `targetSdk 28` 以兼容 Android 6 盒子），同时开启 `abortOnError true` 与 `checkReleaseBuilds true`，其余 Fatal 级问题（如 `NewApi`）会阻断 Release 构建。
 - 默认解码 AVC，可用 `-Pcodec=hevc` 构建默认 HEVC 版本。
 
