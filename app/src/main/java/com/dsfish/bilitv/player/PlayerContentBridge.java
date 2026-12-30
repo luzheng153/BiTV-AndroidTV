@@ -331,9 +331,9 @@ final class PlayerContentBridge implements PlaylistController.Host,
                     return;
                 }
                 StringBuilder meta = new StringBuilder();
-                // 播放量左侧显示 UP 主 UID（接口未带时用当前会话记录的 UP 主 mid）
-                long upId = info.ownerMid > 0 ? info.ownerMid : session.upMid;
-                if (upId > 0) meta.append("UID ").append(upId);
+                // 播放量左侧显示 UP 主昵称（UP 主 ID，不是数字 UID）；接口未带昵称时不显示
+                String upName = info.ownerName == null ? "" : info.ownerName.trim();
+                if (!TextUtils.isEmpty(upName)) meta.append(upName);
                 if (info.viewCount > 0) {
                     if (meta.length() > 0) meta.append(" · ");
                     meta.append("播放 ").append(BiliApi.formatCount(info.viewCount));

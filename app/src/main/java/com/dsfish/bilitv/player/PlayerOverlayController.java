@@ -248,7 +248,7 @@ final class PlayerOverlayController {
                         pausePlayInfo.setVisibility(playInfo.isEmpty() ? View.GONE : View.VISIBLE);
                     }
                 }
-                // 播放数据（播放量 · 上传时间）与视频简介：接口回来后下一帧自动刷新
+                // 播放数据（UP 主昵称 · 播放量 · 上传时间）与视频简介：接口回来后下一帧自动刷新
                 String meta = titleProvider.pauseMetaText();
                 if (meta == null) meta = "";
                 if (!meta.equals(pauseMetaKey)) {
