@@ -29,7 +29,7 @@ public class EndOfPlaybackPolicyTest {
                 PlaySettings.MODE_SEQUENCE, 3, true, 5, false, false);
         assertEquals(EndOfPlaybackPolicy.Action.PLAY_NEXT, d5.action);
         assertEquals(5, d5.delaySec);
-        assertEquals(EndOfPlaybackPolicy.Action.SHOW_PANEL,
+        assertEquals(EndOfPlaybackPolicy.Action.STOP_AT_END,
                 actionOf(PlaySettings.MODE_SEQUENCE, 3, true, -1, true, true));
     }
 
@@ -61,10 +61,10 @@ public class EndOfPlaybackPolicyTest {
         assertEquals(EndOfPlaybackPolicy.Action.PLAY_RELATED, rel.action);
         assertEquals(5, rel.delaySec);
 
-        // 番剧或不允许接相关时（canRelated=false）绝不跳相关推荐
-        assertEquals(EndOfPlaybackPolicy.Action.SHOW_PANEL,
+        // 番剧或不允许接相关时（canRelated=false）绝不跳相关推荐，也不弹面板，直接停在片尾
+        assertEquals(EndOfPlaybackPolicy.Action.STOP_AT_END,
                 actionOf(PlaySettings.MODE_SEQUENCE, 1, false, 5, false, true));
-        assertEquals(EndOfPlaybackPolicy.Action.SHOW_PANEL,
+        assertEquals(EndOfPlaybackPolicy.Action.STOP_AT_END,
                 actionOf(PlaySettings.MODE_SEQUENCE, 1, false, 0, true, false));
     }
 

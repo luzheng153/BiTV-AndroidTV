@@ -43,6 +43,16 @@ public class SpaceActivity extends AppCompatActivity {
 
     private static final int SPAN = 4;
     private static final String NEED_LOGIN = "投稿列表需要登录，按确定键登录";
+
+    /** UP 主头像：圆形裁切（与视频详情页头像同款参数），头像图不用再手动裁剪 */
+    private static final com.bumptech.glide.request.RequestOptions SPACE_AVATAR_OPT =
+            new com.bumptech.glide.request.RequestOptions()
+                    .override(160, 160)
+                    .circleCrop()
+                    .format(com.bumptech.glide.load.DecodeFormat.PREFER_RGB_565)
+                    .diskCacheStrategy(com.bumptech.glide.load.engine.DiskCacheStrategy.RESOURCE)
+                    .placeholder(R.drawable.bg_face)
+                    .error(R.drawable.bg_face);
     private static final String NO_VIDEOS = "该 UP 主暂无投稿视频";
     /** 空态按确定键的意图：由显示空态的调用方指定，不再根据当前菜单 / 是否登录反推 */
     private static final int EMPTY_NONE = 0;
@@ -157,7 +167,8 @@ public class SpaceActivity extends AppCompatActivity {
             @Override
             public void onClick(CardItem item) {
                 if (item.type == CardItem.TYPE_VIDEO && !TextUtils.isEmpty(item.bvid)) {
-                    PlayerActivity.startVideo(SpaceActivity.this, item.bvid, item.title, item.mid);
+                    PlayerActivity.startVideo(SpaceActivity.this, item.bvid, item.title, item.mid,
+                            0, 0);
                 }
             }
         });
@@ -233,7 +244,11 @@ public class SpaceActivity extends AppCompatActivity {
                 }
                 statText.setText(s.toString());
                 if (!TextUtils.isEmpty(up.face)) {
-                    CardAdapter.loadImage(SpaceActivity.this, face, up.face);
+                    // 圆形头像：与视频详情页头像同款（Glide circleCrop 自动裁圆）
+                    com.bumptech.glide.Glide.with(SpaceActivity.this)
+                            .load(up.face)
+                            .apply(SPACE_AVATAR_OPT)
+                            .into(face);
                 }
                 if (isSelf(mid)) {
                     btnFollow.setVisibility(View.GONE);

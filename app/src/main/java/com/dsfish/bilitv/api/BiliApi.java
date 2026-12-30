@@ -132,6 +132,14 @@ public class BiliApi {
         public boolean upowerExclusive;
         public boolean upowerPlay;
         public boolean upowerPreview;
+        /** 播放页信息块展示用：UP 主信息 / 简介 / 稿件数据 */
+        public long ownerMid;
+        public String ownerName = "";
+        public String ownerFace = "";
+        public String desc = "";
+        public long viewCount;
+        public long danmakuCount;
+        public long pubdate;
     }
 
     /** 一个字幕轨道（B 站 CC / AI 字幕） */
@@ -509,6 +517,11 @@ public class BiliApi {
 
     public static UpLive upLiveStatus(long mid) throws Exception {
         return AccountApi.upLiveStatus(mid);
+    }
+
+    /** 用直播间号查主播 uid（直播播放中按上键进 UP 主空间兜底） */
+    public static long liveRoomOwner(long roomId) throws Exception {
+        return AccountApi.liveRoomOwner(roomId);
     }
 
     /** 关注 / 取关 UP 主（需登录） */

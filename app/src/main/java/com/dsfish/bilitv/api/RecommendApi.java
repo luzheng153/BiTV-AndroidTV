@@ -13,6 +13,12 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ThreadFactory;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import com.dsfish.bilitv.api.BiliApi.*;
 import static com.dsfish.bilitv.api.BiliApi.API;
 import static com.dsfish.bilitv.api.BiliApi.REF_WWW;
@@ -115,9 +121,61 @@ final class RecommendApi {
                 break;
             }
         }
+        fillMissingPubdates(page.items);
         page.hasMore = page.items.size() >= 6;
         page.nextPage = freshIdx + Math.max(1, used);
         return page;
+    }
+
+    /**
+     * App 推荐流条目不返回 pubdate；为让推荐卡片同时显示上传时间与播放量，
+     * 对缺少 pubAt 的条目并发查询一次视频详情补发布时间（最多 10 条，失败或超时保持 0 不影响卡片展示）。
+     */
+    private static final ExecutorService PUBDATE_POOL =
+            Executors.newFixedThreadPool(4, new ThreadFactory() {
+                private final AtomicInteger seq = new AtomicInteger();
+
+                @Override
+                public Thread newThread(Runnable r) {
+                    Thread t = new Thread(r, "rcmd-pubdate-" + seq.incrementAndGet());
+                    t.setDaemon(true);
+                    return t;
+                }
+            });
+
+    private static void fillMissingPubdates(List<CardItem> items) {
+        if (items == null || items.isEmpty()) return;
+        List<CardItem> targets = new ArrayList<>();
+        for (CardItem c : items) {
+            if (c == null || c.pubAt > 0) continue;
+            if (c.aid <= 0 && TextUtils.isEmpty(c.bvid)) continue;
+            targets.add(c);
+        }
+        if (targets.isEmpty()) return;
+        final CountDownLatch latch = new CountDownLatch(targets.size());
+        for (final CardItem c : targets) {
+            PUBDATE_POOL.execute(new Runnable() {
+                @Override
+                public void run() {
+                    try {
+                        String q = c.aid > 0 ? ("aid=" + c.aid) : ("bvid=" + c.bvid);
+                        JSONObject o = getJson(API + "/x/web-interface/view?" + q, REF_WWW);
+                        JSONObject d = o.optJSONObject("data");
+                        if (d != null) {
+                            c.pubAt = firstPositive(d.optLong("pubdate", 0), d.optLong("ctime", 0));
+                        }
+                    } catch (Exception ignored) {
+                    } finally {
+                        latch.countDown();
+                    }
+                }
+            });
+        }
+        try {
+            latch.await(4, TimeUnit.SECONDS);
+        } catch (InterruptedException ignored) {
+            Thread.currentThread().interrupt();
+        }
     }
 
     static List<CardItem> fetchAppFeedPage(int curFresh, int freshIdx, int req,
@@ -192,8 +250,9 @@ final class RecommendApi {
             // App 流给的是已格式化的播放量文本（如 5.9万）
             String view = it.optString("cover_left_text_1");
             c.duration = (TextUtils.isEmpty(view) ? "" : view) + "次观看";
+            c.pubAt = firstPositive(it.optLong("pubdate", 0), it.optLong("ctime", 0));
             long dur = pa != null ? pa.optLong("duration") : 0;
-            c.badge = dur > 0 ? formatDuration(dur) : it.optString("cover_right_text");
+            c.badge = dur > 0 ? formatDuration(dur) : formatDurationText(it.optString("cover_right_text"));
             out.add(c);
         }
         return out;
@@ -269,6 +328,7 @@ final class RecommendApi {
                     JSONObject stat = it.optJSONObject("stat");
                     long view = stat != null ? stat.optLong("view") : 0;
                     c.duration = formatCount(view) + "次观看";
+                    c.pubAt = firstPositive(it.optLong("pubdate"), it.optLong("ctime"));
                     long dur = it.optLong("duration", 0);
                     c.badge = formatDuration(dur);
                     page.items.add(c);
@@ -390,12 +450,14 @@ final class RecommendApi {
                     c.text = desc != null ? desc.optString("text") : "";
                     c.type = CardItem.TYPE_VIDEO;
                     c.bvid = bvid;
+                    c.pubAt = moduleAuthor != null ? moduleAuthor.optLong("pub_ts", 0) : 0;
+                    if (c.pubAt <= 0) c.pubAt = archive.optLong("pubdate", 0);
                     c.title = archive.optString("title");
                     c.cover = fixPic(archive.optString("cover"));
-                    // 动态接口的时长是 "35:34" 这种字符串，直接照抄；没有才回落到秒数
+                    // 动态接口的时长是 "35:34" / "1:02:03" 这种字符串，统一转成 xx:yy:zz；没有才回落到秒数
                     String durText = archive.optString("duration_text", "");
                     c.badge = TextUtils.isEmpty(durText)
-                            ? formatDuration(archive.optLong("duration", 0)) : durText;
+                            ? formatDuration(archive.optLong("duration", 0)) : formatDurationText(durText);
                     c.duration = playText(archive.optJSONObject("stat"));
                     page.items.add(c);
                     if (page.items.size() >= targetCount) break;

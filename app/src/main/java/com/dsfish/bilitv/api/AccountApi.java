@@ -82,6 +82,16 @@ final class AccountApi {
         return r;
     }
 
+    /** 用直播间号查主播 uid（直播卡片 / 深链没带 mid 时兜底，按上键进 UP 主空间用） */
+    public static long liveRoomOwner(long roomId) throws Exception {
+        if (roomId <= 0) return 0;
+        String url = LIVE_API + "/room/v1/Room/get_info?room_id=" + roomId;
+        JSONObject o = getJson(url, REF_LIVE);
+        if (o.optInt("code") != 0) return 0;
+        JSONObject d = o.optJSONObject("data");
+        return d == null ? 0 : d.optLong("uid");
+    }
+
     /** UP 主投稿视频（需登录；该接口带风控，未登录会 412） */
     public static Page upVideos(long mid, int pageNo) throws Exception {
         Map<String, String> p = new HashMap<>();
@@ -146,7 +156,7 @@ final class AccountApi {
             c.title = it.optString("title");
             c.cover = fixPic(it.optString("pic"));
             c.author = it.optString("author");
-            c.badge = it.optString("length");   // 已是 "02:40" 字符串
+            c.badge = formatDurationText(it.optString("length"));   // 接口是 "02:40" 这种字符串，统一转成 xx:yy:zz
             c.duration = formatCount(it.optLong("play")) + "次观看";
             if (TextUtils.isEmpty(c.bvid)) continue;
             page.items.add(c);

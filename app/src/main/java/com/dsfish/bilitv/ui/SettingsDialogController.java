@@ -106,7 +106,7 @@ final class SettingsDialogController {
         // 那一行会把自己的下标写进 settingsMenuIndex，晚了就读不到原来那项了。
         final int wantIdx = settingsMenuIndex < 0 ? 0 : settingsMenuIndex;
         final String[] items = {"播放（解码 / CDN / 连播 / 定时）", "杜比音效", "弹幕", "首页推荐源",
-                "界面（收藏 Tab 显示 / 隐藏）", "缓存 / 诊断 / 关于"};
+                "界面（收藏 Tab 显示）", "缓存 / 诊断 / 关于"};
         final OptionPanel panel = new OptionPanel(activity);
         final TextView[] rows = new TextView[items.length];
         for (int i = 0; i < items.length; i++) {

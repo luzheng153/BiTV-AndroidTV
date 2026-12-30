@@ -13,10 +13,10 @@ import com.dsfish.bilitv.model.CardItem;
 import java.util.List;
 
 /**
- * 播放页右侧「播放列表 / 接下来播放」面板。
+ * 播放页播放列表面板（只显示分 P / 合集 / 番剧剧集，不再显示相关视频）。
  *
- * 职责：分 P / 合集剧集列表、整页翻页、面板显示与标题；相关推荐由
- * PlaylistRelatedController 负责，自动连播倒计时由 PlaylistAutoNextController 负责。
+ * 职责：分 P / 合集剧集列表、整页翻页、面板显示与标题；相关推荐数据由
+ * PlaylistRelatedController 负责（仅供自动连播 / 跳过充电专属 / 预取），自动连播倒计时由 PlaylistAutoNextController 负责。
  * 不直接改播放器状态：切集/换视频通过 Host 回到 PlayerActivity 处理。
  */
 final class PlaylistController {
@@ -40,6 +40,8 @@ final class PlaylistController {
         void setUpMid(long mid);
 
         void showHud(String text);
+
+        void hideHudNow();
 
         boolean isAlive();
     }
@@ -91,8 +93,18 @@ final class PlaylistController {
                     public void playPage(int page) {
                         PlaylistController.this.host.playPage(page);
                     }
+
+                    @Override
+                    public boolean turnPrevPageOnUpAtTop() {
+                        return PlaylistController.this.turnPrevPageOnUpAtTop();
+                    }
+
+                    @Override
+                    public boolean turnNextPageOnDownAtBottom() {
+                        return PlaylistController.this.turnNextPageOnDownAtBottom();
+                    }
                 });
-        this.related = new PlaylistRelatedController(activity, nextItems,
+        this.related = new PlaylistRelatedController(activity,
                 new PlaylistRelatedController.Host() {
                     @Override
                     public boolean isVideoMode() {
@@ -107,21 +119,6 @@ final class PlaylistController {
                     @Override
                     public boolean isAlive() {
                         return PlaylistController.this.host.isAlive();
-                    }
-
-                    @Override
-                    public boolean isPanelOpen() {
-                        return isPanelVisible();
-                    }
-
-                    @Override
-                    public void playVideo(String bvid, String title) {
-                        PlaylistController.this.host.playVideo(bvid, title);
-                    }
-
-                    @Override
-                    public void setUpMid(long mid) {
-                        PlaylistController.this.host.setUpMid(mid);
                     }
                 });
         this.autoNext = new PlaylistAutoNextController(new PlaylistAutoNextController.Host() {
@@ -194,18 +191,15 @@ final class PlaylistController {
             }
 
             @Override
-            public void showPlaylist() {
-                PlaylistController.this.show("接下来播放");
-            }
-
-            @Override
             public void showAutoNextTitle(String title) {
                 if (nextTitle != null && title != null) nextTitle.setText(title);
+                // 播放结束后不再自动弹出播放列表面板：倒计时提示改用顶部 HUD 显示
+                if (title != null) PlaylistController.this.host.showHud(title);
             }
 
             @Override
-            public boolean isPanelVisible() {
-                return PlaylistController.this.isPanelVisible();
+            public void hideAutoNextHud() {
+                PlaylistController.this.host.hideHudNow();
             }
         });
     }
@@ -219,7 +213,8 @@ final class PlaylistController {
     }
 
     boolean isRelatedTag(Object tag) {
-        return related.isRelatedTag(tag);
+        // 播放列表面板已移除相关视频模块，面板内不再有相关视频行
+        return false;
     }
 
     int getCurPage() {
@@ -232,10 +227,6 @@ final class PlaylistController {
 
     boolean isPagesSeason() {
         return pages.isSeason();
-    }
-
-    boolean isAutoNextCounting() {
-        return autoNext.isCounting();
     }
 
     void setCurPage(int page) {
@@ -252,7 +243,7 @@ final class PlaylistController {
         return pages.fullTitle(title);
     }
 
-    /** 右侧面板：普通视频为分 P / 合集 + 相关视频；番剧 / 影视为全季剧集列表。 */
+    /** 播放列表面板：普通视频仅展示分 P / 合集列表；番剧 / 影视为全季剧集列表。 */
     void show(String titleText) {
         if (nextPanel == null) return;
         boolean isPgc = host.isPgcMode();
@@ -260,26 +251,24 @@ final class PlaylistController {
             if ("播放列表".equals(titleText)) host.showHud("直播没有播放列表");
             return;
         }
+        if (!isPgc && pages.size() <= 1) {
+            // 单 P / 合集还没加载完：没有可分集列表，不再用相关视频填充面板
+            host.showHud(pages.isEmpty() ? "播放列表加载中，请稍后再试" : "该视频没有播放列表");
+            return;
+        }
+        // 用户手动打开面板时取消正在进行的自动连播倒计时，避免选到一半自动跳走
+        stopAutoNext();
         if (pages.size() > 1) {
             if (isPgc) {
-                if ("接下来播放".equals(titleText) && !pages.hasNextItem()) {
-                    titleText = "本季已播完 · 选集";
-                } else {
-                    // 面板宽 384dp，标题缩短保证完整显示不省略
-                    titleText = "选集 · 第 " + pages.curPage() + " / " + pages.size() + " 集";
-                }
+                titleText = "选集 · 第 " + pages.curPage() + " / " + pages.size() + " 集";
             } else {
                 String unit = pages.isSeason()
                         ? " 集（当前 第" + pages.curPage() + "集）"
                         : " P（当前 P" + pages.curPage() + "）";
-                titleText = (titleText == null ? "播放列表" : titleText)
-                        + " · 共 " + pages.size() + unit;
+                titleText = "播放列表 · 共 " + pages.size() + unit;
             }
-        } else if (isPgc) {
-            titleText = pages.isEmpty() ? "剧集列表加载中…" : "播放列表 · 单集剧集";
         } else {
-            // 单 P / 非分P 视频：面板显示相关视频
-            titleText = "接下来播放".equals(titleText) ? "接下来播放 · 相关视频" : "相关视频";
+            titleText = pages.isEmpty() ? "剧集列表加载中…" : "播放列表 · 单集剧集";
         }
         nextTitle.setText(titleText);
         if (nextPageView != null) {
@@ -287,17 +276,15 @@ final class PlaylistController {
         }
         if (nextHint != null) {
             nextHint.setText(pages.size() > 1
-                    ? (host.isVideoMode() ? "上下键选集/相关视频 · 左右键翻页 · 菜单键关闭"
-                    : "上下键选集 · 左右键翻页 · 菜单键关闭")
-                    : (isPgc ? "菜单键关闭" : "上下键选择 · 确定播放 · 菜单键关闭"));
+                    ? "上下键选集 · 左右键翻页 · 菜单键关闭"
+                    : "菜单键关闭");
         }
         // 打开时定位到当前集所在页；用户手动翻过页则记住上次翻到的页
         pageRows.prepareForShow();
-        related.loadIfNeeded();
         fillNextRows();
         // 播放页 / 直播页不加任何过渡动画：面板直接显示（保持原效果）
         nextPanel.setVisibility(View.VISIBLE);
-        // 焦点默认落在当前 P 上（单 P 视频落在相关视频第一条），方便就近选下一集
+        // 焦点默认落在当前 P 上，方便就近选下一集
         View focus = null;
         for (int i = 0; i < nextItems.getChildCount(); i++) {
             View v = nextItems.getChildAt(i);
@@ -358,7 +345,7 @@ final class PlaylistController {
         }, exclude);
     }
 
-    /** 播完后的自动连播 / 面板展示策略。 */
+    /** 播完后的自动连播策略（不再自动弹出播放列表面板）。 */
     void onPlaybackEnded() {
         autoNext.onPlaybackEnded();
     }
@@ -388,19 +375,26 @@ final class PlaylistController {
     }
 
     private void fillNextRows() {
+        fillNextRows(-1);
+    }
+
+    private void fillNextRows(int focusRowIndex) {
         nextItems.removeAllViews();
-        // 多 P / 多集：先列分 P / 剧集；普通视频下面再挂「相关视频」，番剧不挂相关视频
+        // 只显示分 P / 合集 / 番剧剧集列表；相关视频已从播放列表面板移除
         if (pages.size() > 1) {
-            pageRows.fillRows();
-            if (host.isVideoMode()) related.append(true);
+            pageRows.fillRows(focusRowIndex);
             return;
         }
         if (nextPageView != null) nextPageView.setVisibility(View.GONE);
-        if (host.isVideoMode()) {
-            related.append(false);
-        } else if (nextItems != null) {
+        if (nextItems != null) {
+            String noteText;
+            if (host.isVideoMode()) {
+                noteText = "没有播放列表";
+            } else {
+                noteText = pages.isEmpty() ? "剧集列表正在加载，请稍后再按方向键查看" : "当前正在播放本季唯一剧集";
+            }
             TextView note = new TextView(activity);
-            note.setText(pages.isEmpty() ? "剧集列表正在加载，请稍后再按方向键查看" : "当前正在播放本季唯一剧集");
+            note.setText(noteText);
             note.setTextSize(14);
             note.setTextColor(0xFFFF9EC4);
             note.setPadding(dp(12), dp(14), dp(12), dp(12));
@@ -422,11 +416,47 @@ final class PlaylistController {
         return null;
     }
 
-    /** 播放列表左右翻页。 */
+    /** 播放列表左右翻页：翻到新页后固定聚焦该页第 0 行（同步与 post 一致，避免当前集异步抢焦点）。 */
     void turnListPage(boolean next) {
         if (!pageRows.turnPage(next)) return;
-        fillNextRows();
+        fillNextRows(0);
         if (nextItems.getChildCount() > 0) nextItems.getChildAt(0).requestFocus();
+    }
+
+    /**
+     * 面板打开、焦点落在非第 1 页的第 0 行剧集时，按上键翻到上一页并聚焦上一页末行
+     * （如第 2 页「第15集」按上 → 第 1 页「第14集」）。返回 true 表示已翻页消费。
+     */
+    boolean turnPrevPageOnUpAtTop() {
+        if (!isPanelVisible() || pageRows.getListPage() <= 0 || nextItems == null) return false;
+        View f = activity.getCurrentFocus();
+        if (f == null || isRelatedTag(f.getTag()) || nextItems.indexOfChild(f) != 0) return false;
+        if (!pageRows.turnPage(false)) return false;
+        int lastIdx = PlaylistPages.lastRowIndexInListPage(
+                pageRows.getListPage(), pages.size(), PlaylistPages.PAGE_SIZE);
+        fillNextRows(lastIdx);
+        View target = nextItems.getChildAt(lastIdx);
+        if (target != null) target.requestFocus();
+        return true;
+    }
+
+    /**
+     * 面板打开、焦点落在非末页最后一行剧集时，按下键翻到下一页并聚焦下一页首行
+     * （如第 1 页「第14集」按上翻回后，按下 → 第 2 页「第15集」）。返回 true 表示已翻页消费。
+     * 最后一页末行不拦截，下键由末行自锁留在面板内（面板已无相关视频）。
+     */
+    boolean turnNextPageOnDownAtBottom() {
+        if (!isPanelVisible() || nextItems == null) return false;
+        View f = activity.getCurrentFocus();
+        if (f == null || isRelatedTag(f.getTag())) return false;
+        int lastIdx = PlaylistPages.lastRowIndexInListPage(
+                pageRows.getListPage(), pages.size(), PlaylistPages.PAGE_SIZE);
+        if (nextItems.indexOfChild(f) != lastIdx) return false;
+        if (!pageRows.turnPage(true)) return false;
+        fillNextRows(0);
+        View target = nextItems.getChildAt(0);
+        if (target != null) target.requestFocus();
+        return true;
     }
 
     /** 取流成功后刷新分 P / 合集列表。 */

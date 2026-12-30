@@ -102,6 +102,7 @@ final class LiveParsers {
                 if (it == null) continue;
                 CardItem c = new CardItem();
                 c.type = CardItem.TYPE_LIVE;
+                c.mid = it.optLong("uid");
                 c.roomId = it.optLong("roomid");
                 if (c.roomId <= 0) c.roomId = it.optLong("room_id");
                 c.title = it.optString("title");
@@ -137,6 +138,7 @@ final class LiveParsers {
             if (it == null) continue;
             CardItem c = new CardItem();
             c.type = CardItem.TYPE_LIVE;
+            c.mid = it.optLong("uid");
             c.roomId = it.optLong("roomid");
             c.title = it.optString("title");
             c.author = it.optString("uname");
@@ -166,6 +168,7 @@ final class LiveParsers {
             if (it == null) continue;
             CardItem c = new CardItem();
             c.type = CardItem.TYPE_LIVE;
+            c.mid = it.optLong("uid");
             c.roomId = it.optLong("roomid");
             c.title = it.optString("title");
             c.author = it.optString("uname");
@@ -200,6 +203,7 @@ final class LiveParsers {
                 if (it.optBoolean("is_ad", false)) continue;      // 广告卡不显示
                 CardItem c = new CardItem();
                 c.type = CardItem.TYPE_LIVE;
+                c.mid = it.optLong("uid");
                 c.roomId = it.optLong("id");                      // 实测与 link 里的房间号一致
                 c.title = firstNonEmpty(it.optString("title"), it.optString("subtitle"));
                 c.author = it.optString("uname");

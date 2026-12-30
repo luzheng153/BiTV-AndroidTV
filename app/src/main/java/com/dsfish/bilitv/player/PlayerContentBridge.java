@@ -4,6 +4,7 @@ import android.text.TextUtils;
 
 import com.dsfish.bilitv.api.BiliApi;
 import com.dsfish.bilitv.model.CardItem;
+import com.dsfish.bilitv.util.Async;
 
 /**
  * 播放内容切换桥：
@@ -25,6 +26,13 @@ final class PlayerContentBridge implements PlaylistController.Host,
     private PlayerHistoryReporter historyReporter;
     /** 正在执行充电专属自动跳过：此时切换视频不能清空跳过记录 */
     private boolean skippingUpower = false;
+
+    /** 暂停信息块：当前已拉取数据对应的 bvid / 播放数据 / 简介（避免每次暂停重复请求） */
+    private String pauseMetaBvid = "";
+    private String pauseMeta = "";
+    private String pauseDesc = "";
+    /** 正在请求中的 bvid（按 bvid 去重，连切视频时不会把新视频的请求挡掉） */
+    private String pauseMetaLoadingBvid = "";
 
     PlayerContentBridge(PlayerActivity activity, PlayerSession session,
                         PlayerViewportController viewport) {
@@ -241,6 +249,11 @@ final class PlayerContentBridge implements PlaylistController.Host,
     }
 
     @Override
+    public void hideHudNow() {
+        overlay.hideHudNow();
+    }
+
+    @Override
     public boolean isAlive() {
         return !session.destroyed && !activity.isFinishing();
     }
@@ -271,5 +284,81 @@ final class PlayerContentBridge implements PlaylistController.Host,
     @Override
     public String fullTitle() {
         return playlist.fullTitle(session.title);
+    }
+
+    @Override
+    public String pausePlayInfoText() {
+        return session.playInfoText;
+    }
+
+    @Override
+    public String pauseMetaText() {
+        String bvid = session.bvid;
+        if (TextUtils.isEmpty(bvid) || !bvid.equals(pauseMetaBvid)) return "";
+        return pauseMeta;
+    }
+
+    @Override
+    public String pauseDescText() {
+        String bvid = session.bvid;
+        if (TextUtils.isEmpty(bvid) || !bvid.equals(pauseMetaBvid)) return "";
+        return pauseDesc;
+    }
+
+    /** 暂停时按需拉一次当前视频的播放量 / 上传时间 / 简介，用于暂停与起播信息块展示（直播、番剧无 bvid 时不拉）。 */
+    @Override
+    public void onPauseState(boolean paused) {
+        if (!paused || session.isLive() || session.isPgc()) return;
+        final String bvid = session.bvid;
+        if (TextUtils.isEmpty(bvid)) return;
+        if (bvid.equals(pauseMetaBvid) || bvid.equals(pauseMetaLoadingBvid)) return;
+        pauseMetaLoadingBvid = bvid;
+        Async.go(activity, new Async.Task<BiliApi.VideoInfo>() {
+            @Override
+            public BiliApi.VideoInfo run() throws Exception {
+                return BiliApi.videoInfo(bvid);
+            }
+        }, new Async.Callback<BiliApi.VideoInfo>() {
+            @Override
+            public void onSuccess(BiliApi.VideoInfo info) {
+                if (bvid.equals(pauseMetaLoadingBvid)) pauseMetaLoadingBvid = "";
+                // 请求期间切了视频：旧视频的数据直接丢弃，不覆盖当前视频的信息块
+                if (session.destroyed || !bvid.equals(session.bvid)) return;
+                if (info == null) {
+                    pauseMetaBvid = bvid;
+                    pauseMeta = "";
+                    pauseDesc = "";
+                    return;
+                }
+                StringBuilder meta = new StringBuilder();
+                // 播放量左侧显示 UP 主 UID（接口未带时用当前会话记录的 UP 主 mid）
+                long upId = info.ownerMid > 0 ? info.ownerMid : session.upMid;
+                if (upId > 0) meta.append("UID ").append(upId);
+                if (info.viewCount > 0) {
+                    if (meta.length() > 0) meta.append(" · ");
+                    meta.append("播放 ").append(BiliApi.formatCount(info.viewCount));
+                }
+                String uploadDate = PlayerTimeFormat.fmtUploadDate(info.pubdate);
+                if (!uploadDate.isEmpty()) {
+                    if (meta.length() > 0) meta.append(" · ");
+                    meta.append(uploadDate);
+                }
+                String desc = info.desc == null ? "" : info.desc.trim();
+                if ("-".equals(desc)) desc = "";
+                pauseMeta = meta.toString();
+                pauseDesc = desc;
+                pauseMetaBvid = bvid;
+            }
+
+            @Override
+            public void onError(Exception e) {
+                if (bvid.equals(pauseMetaLoadingBvid)) pauseMetaLoadingBvid = "";
+                if (session.destroyed || !bvid.equals(session.bvid)) return;
+                // 拉不到就记住这次 bvid，暂停时只显示标题 / 清晰度信息，不反复请求
+                pauseMetaBvid = bvid;
+                pauseMeta = "";
+                pauseDesc = "";
+            }
+        });
     }
 }

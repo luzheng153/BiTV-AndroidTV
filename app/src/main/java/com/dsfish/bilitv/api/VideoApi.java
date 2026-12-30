@@ -47,6 +47,19 @@ final class VideoApi {
         v.upowerExclusive = d.optBoolean("is_upower_exclusive", false);
         v.upowerPlay = d.optBoolean("is_upower_play", false);
         v.upowerPreview = d.optBoolean("is_upower_preview", false);
+        v.desc = d.optString("desc", "");
+        v.pubdate = d.optLong("pubdate", 0);
+        JSONObject owner = d.optJSONObject("owner");
+        if (owner != null) {
+            v.ownerMid = owner.optLong("mid", 0);
+            v.ownerName = owner.optString("name", "");
+            v.ownerFace = fixPic(owner.optString("face", ""));
+        }
+        JSONObject stat = d.optJSONObject("stat");
+        if (stat != null) {
+            v.viewCount = stat.optLong("view", 0);
+            v.danmakuCount = stat.optLong("danmaku", 0);
+        }
         JSONObject dim = d.optJSONObject("dimension");
         if (dim != null) {
             v.width = dim.optInt("width");

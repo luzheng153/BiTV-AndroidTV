@@ -11,7 +11,8 @@ import java.util.List;
  */
 final class PlaylistPages {
 
-    static final int PAGE_SIZE = 14;
+    /** 播放列表每页条数：固定 8 条一页，左右键整页翻 */
+    static final int PAGE_SIZE = 8;
 
     private static boolean isEmpty(String s) {
         return s == null || s.isEmpty();
@@ -133,6 +134,16 @@ final class PlaylistPages {
         pagesBvid = "";
         pagesIsSeason = false;
         curPage = 1;
+    }
+
+    /** 某分页（listPage 从 0 起）最后一行的页内下标（0 起）：如 16 集每页 8 条，第 0 页为 7、第 1 页为 7。 */
+    static int lastRowIndexInListPage(int listPage, int total, int pageSize) {
+        if (total <= 0 || pageSize <= 0) return 0;
+        int maxPage = (total + pageSize - 1) / pageSize - 1;
+        int p = Math.max(0, Math.min(listPage, maxPage));
+        int from = p * pageSize;
+        int count = Math.min(pageSize, total - from);
+        return Math.max(0, count - 1);
     }
 
     /** 取当前页的分 P 列表，供 Activity 切 P 使用。 */

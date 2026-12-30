@@ -39,6 +39,8 @@ final class PlayerSession {
 
     /** 当前视频总时长（毫秒），进度条用 */
     long totalDurationMs = 0;
+    /** 起播成功后的清晰度 / 编码 / 音频信息（如「视频 · 1080P 高码率 · AVC/H.264 · AAC · 分轨」），只在暂停信息块里展示，不在起播时弹 HUD */
+    String playInfoText = "";
     /** 上一次播放的 bvid：充电专属自动跳过相关推荐时排除它，避免立刻跳回刚看完的那条 */
     String prevBvid = "";
     /** 本次会话里已判定为充电专属的 bvid，避免反复尝试同一条（用户手动选播时清空） */

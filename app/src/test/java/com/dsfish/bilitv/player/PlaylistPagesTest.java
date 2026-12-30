@@ -119,4 +119,23 @@ public class PlaylistPagesTest {
         assertFalse(pages.isSeason());
         assertFalse(pages.hasNextItem());
     }
+
+    @Test
+    public void lastRowIndexInListPageClampsToPageBounds() {
+        // 16 集合集、每页 14 条：第 1 页（index 0）末行是第 14 集（页内下标 13），第 2 页（index 1）末行是第 16 集（页内下标 1）
+        assertEquals(13, PlaylistPages.lastRowIndexInListPage(0, 16, 14));
+        assertEquals(1, PlaylistPages.lastRowIndexInListPage(1, 16, 14));
+        // 每页 8 条（播放列表当前分页大小）：16 集分 2 页，每页末行页内下标 7
+        assertEquals(8, PlaylistPages.PAGE_SIZE);
+        assertEquals(7, PlaylistPages.lastRowIndexInListPage(0, 16, PlaylistPages.PAGE_SIZE));
+        assertEquals(7, PlaylistPages.lastRowIndexInListPage(1, 16, PlaylistPages.PAGE_SIZE));
+        assertEquals(0, PlaylistPages.lastRowIndexInListPage(2, 17, PlaylistPages.PAGE_SIZE));
+        assertEquals(7, PlaylistPages.lastRowIndexInListPage(-1, 10, PlaylistPages.PAGE_SIZE));
+        // 越界页码收敛到有效范围；空列表/非法页大小兜底为 0
+        assertEquals(1, PlaylistPages.lastRowIndexInListPage(5, 16, 14));
+        assertEquals(13, PlaylistPages.lastRowIndexInListPage(-1, 16, 14));
+        assertEquals(13, PlaylistPages.lastRowIndexInListPage(1, 30, 14));
+        assertEquals(0, PlaylistPages.lastRowIndexInListPage(0, 0, 14));
+        assertEquals(0, PlaylistPages.lastRowIndexInListPage(0, 16, 0));
+    }
 }

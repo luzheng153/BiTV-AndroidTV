@@ -142,6 +142,7 @@ final class LibraryApi {
                 c.badge = formatDuration(dur);
                 JSONObject cnt = m.optJSONObject("cnt_info");
                 c.duration = cnt == null ? "" : formatCount(cnt.optLong("play")) + "次观看";
+                c.pubAt = firstPositive(m.optLong("pubtime"), m.optLong("ctime"));
                 if (m.optInt("attr", 0) != 0 || TextUtils.isEmpty(c.bvid)) {
                     c.invalid = true;
                     c.corner = "已失效";

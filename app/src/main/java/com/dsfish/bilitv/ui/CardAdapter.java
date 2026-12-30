@@ -247,6 +247,24 @@ public class CardAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
     }
 
     /**
+     * 卡片副标题尾部文案：
+     * 历史（watchAt>0）保持只显示最后观看时间；直播卡片保持原逻辑只显示 duration；
+     * 视频卡片同时显示上传时间与播放量（两者都有时用「 · 」连接）。
+     */
+    static String feedTail(CardItem it) {
+        if (it == null) return "";
+        if (it.watchAt > 0) return watchTimeText(it.watchAt);
+        String views = clean(it.duration);
+        if (!it.isLive() && views.endsWith("次观看")) {
+            // 视频卡片播放量简称「x次」：如 5260次观看 -> 5260次
+            views = views.substring(0, views.length() - 3) + "次";
+        }
+        String pub = (!it.isLive() && it.pubAt > 0) ? pubTimeText(it.pubAt) : "";
+        if (!TextUtils.isEmpty(pub) && !TextUtils.isEmpty(views)) return pub + " · " + views;
+        return !TextUtils.isEmpty(pub) ? pub : views;
+    }
+
+    /**
      * 最后观看时间的口语化写法：
      * 今天 20:15 / 昨天 09:30 / 12月05日 / 2025-12-05
      */
@@ -362,11 +380,8 @@ public class CardAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
             title.setText(clean(it.title));
             StringBuilder s = new StringBuilder();
             if (!TextUtils.isEmpty(it.author)) s.append(clean(it.author));
-            // 副标题：历史显示最后观看时间；搜索结果显示发布时间；其余显示时长/观看数
-            String tail;
-            if (it.watchAt > 0) tail = watchTimeText(it.watchAt);
-            else if (it.pubAt > 0) tail = pubTimeText(it.pubAt);
-            else tail = clean(it.duration);
+            // 副标题：历史显示最后观看时间；视频卡片同时显示上传时间与播放量；直播卡片保持原样
+            String tail = feedTail(it);
             if (!TextUtils.isEmpty(tail)) {
                 if (s.length() > 0) s.append(" · ");
                 s.append(tail);
@@ -446,9 +461,14 @@ public class CardAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
             title.setText(clean(it.title));
 
             StringBuilder s = new StringBuilder();
-            if (it.isLive()) s.append(clean(it.badge)).append(" · ");
-            if (!TextUtils.isEmpty(it.duration)) s.append(clean(it.duration));
-            else if (!TextUtils.isEmpty(it.badge)) s.append(clean(it.badge));
+            if (it.isLive()) {
+                s.append(clean(it.badge)).append(" · ");
+                if (!TextUtils.isEmpty(it.duration)) s.append(clean(it.duration));
+            } else {
+                String tail = feedTail(it);
+                if (!TextUtils.isEmpty(tail)) s.append(tail);
+                else if (!TextUtils.isEmpty(it.badge)) s.append(clean(it.badge));
+            }
             sub.setText(s.toString());
         }
     }

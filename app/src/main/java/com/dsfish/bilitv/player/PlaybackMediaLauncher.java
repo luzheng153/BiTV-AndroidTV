@@ -34,6 +34,9 @@ final class PlaybackMediaLauncher {
 
         void showHud(String text);
 
+        /** 记录起播后的清晰度 / 编码 / 音频信息，只在暂停时展示（不再起播即弹 HUD）。 */
+        void setPlayInfo(String text);
+
         /** 取流已完成但页面在后台：回前台后需要重新加载。 */
         void onPlayDeferredUntilResume();
     }
@@ -102,7 +105,9 @@ final class PlaybackMediaLauncher {
             if ("DOLBY".equals(quality.getCurrentAudioCodec())) audioName = "杜比 E-AC-3";
             else if ("FLAC".equals(quality.getCurrentAudioCodec())) audioName = "Hi-Res 无损";
             else audioName = "AAC";
-            host.showHud(prefix + name + " · " + codecName + " · " + audioName + via + note);
+            String playInfo = prefix + name + " · " + codecName + " · " + audioName + via + note;
+            // 记录清晰度/编码信息：起播时左上角信息块（暂停信息块同款样式）会展示它，不再弹旧的顶部提示条
+            host.setPlayInfo(playInfo);
             String sourceHost = Uri.parse(TextUtils.isEmpty(vUrl) ? (url == null ? "" : url) : vUrl).getHost();
             Diag.recordPlaySource(prefix.replace(" · ", "") + " " + name + " · " + codecName
                     + " · " + audioName + via + note

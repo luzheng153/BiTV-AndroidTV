@@ -61,13 +61,35 @@ final class ApiUtils {
         return s + "次观看";
     }
 
+    /** 视频时长格式：有小时显示 xx:yy:zz（时:分:秒，各两位），小时为 0 时只显示 yy:zz（分:秒）。 */
     public static String formatDuration(long sec) {
         if (sec <= 0) return "";
         long h = sec / 3600;
         long m = (sec % 3600) / 60;
         long s = sec % 60;
-        if (h > 0) return String.format(Locale.US, "%d:%02d:%02d", h, m, s);
+        if (h > 0) return String.format(Locale.US, "%02d:%02d:%02d", h, m, s);
         return String.format(Locale.US, "%02d:%02d", m, s);
+    }
+
+    /** 把接口里的 "mm:ss" / "hh:mm:ss" 时长字符串统一成 xx:yy:zz；解析失败原样返回。 */
+    public static String formatDurationText(String raw) {
+        if (raw == null) return "";
+        String text = raw.trim();
+        if (text.isEmpty()) return "";
+        try {
+            String[] p = text.split(":");
+            long sec;
+            if (p.length == 2) {
+                sec = Long.parseLong(p[0]) * 60 + Long.parseLong(p[1]);
+            } else if (p.length == 3) {
+                sec = Long.parseLong(p[0]) * 3600 + Long.parseLong(p[1]) * 60 + Long.parseLong(p[2]);
+            } else {
+                return text;
+            }
+            return sec > 0 ? formatDuration(sec) : text;
+        } catch (Exception e) {
+            return text;
+        }
     }
 
 }

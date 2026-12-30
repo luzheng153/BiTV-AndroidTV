@@ -45,11 +45,11 @@ final class PlaylistAutoNextController {
 
         void fetchFirstRelated(RelatedTargetCallback cb);
 
-        void showPlaylist();
-
+        /** 倒计时 / 无相关推荐等提示：播放列表面板不再自动弹出，由实现方改用 HUD 展示 */
         void showAutoNextTitle(String title);
 
-        boolean isPanelVisible();
+        /** 收起倒计时 HUD：倒计时被取消（打开播放列表 / 暂停 / 切集）或到点触发切换后调用，避免旧倒计时文字残留 */
+        void hideAutoNextHud();
     }
 
     private static final int KIND_NEXT = 1;
@@ -96,28 +96,26 @@ final class PlaylistAutoNextController {
                 if (d.delaySec == 0) {
                     runImmediate(gen, KIND_NEXT);
                 } else {
-                    host.showPlaylist();
-                    if (host.isPanelVisible()) startCountdown(d.delaySec, KIND_NEXT);
+                    // 不自动弹播放列表面板，只在顶部 HUD 提示倒计时，到点自动切下一集
+                    startCountdown(d.delaySec, KIND_NEXT);
                 }
                 break;
             case WRAP_FIRST:
                 if (d.delaySec == 0) {
                     runImmediate(gen, KIND_WRAP);
                 } else {
-                    host.showPlaylist();
-                    if (host.isPanelVisible()) startCountdown(d.delaySec, KIND_WRAP);
+                    startCountdown(d.delaySec, KIND_WRAP);
                 }
                 break;
             case PLAY_RELATED:
                 if (d.delaySec == 0) {
                     startRelatedRequest(gen);
                 } else {
-                    host.showPlaylist();
-                    if (host.isPanelVisible()) startCountdown(d.delaySec, KIND_RELATED);
+                    startCountdown(d.delaySec, KIND_RELATED);
                 }
                 break;
             default:
-                host.showPlaylist();
+                // STOP_AT_END：停在片尾，等用户按确定重播 / 手动选集，不主动弹面板
                 break;
         }
     }
@@ -156,15 +154,12 @@ final class PlaylistAutoNextController {
         @Override
         public void run() {
             if (!host.isAlive() || autoNextLeft <= 0) return;
-            if (!host.isPanelVisible()) {
-                stop();
-                return;
-            }
             autoNextLeft--;
             if (autoNextLeft <= 0) {
                 int kind = countdownKind;
                 autoNextLeft = 0;
                 countdownKind = 0;
+                host.hideAutoNextHud();
                 final int gen = actionGen;
                 if (kind == KIND_RELATED) {
                     startRelatedRequest(gen);
@@ -193,7 +188,6 @@ final class PlaylistAutoNextController {
                     public void onTarget(String bvid, String title) {
                         if (gen != actionGen || !host.isAlive() || !host.isPlaybackEnded()) return;
                         if (TextUtils.isEmpty(bvid)) {
-                            host.showPlaylist();
                             host.showAutoNextTitle("没有可连播的相关推荐，已停止连播");
                             return;
                         }
@@ -205,10 +199,13 @@ final class PlaylistAutoNextController {
     }
 
     void stop() {
+        // 倒计时 HUD 是我们挂上去的：取消倒计时时一并收起，否则旧的「（N 秒后自动切换）」会一直挂到 4 秒自动隐藏
+        boolean hadCountdown = autoNextLeft > 0 || countdownKind != 0;
         autoNextLeft = 0;
         countdownKind = 0;
         actionGen++;
         handler.removeCallbacks(autoNextTick);
+        if (hadCountdown) host.hideAutoNextHud();
     }
 
     void destroy() {

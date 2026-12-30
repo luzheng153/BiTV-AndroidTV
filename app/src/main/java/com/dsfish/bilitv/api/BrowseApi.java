@@ -36,6 +36,7 @@ final class BrowseApi {
             c.mid = owner != null ? owner.optLong("mid") : 0;
             JSONObject stat = it.optJSONObject("stat");
             c.duration = stat != null ? formatCount(stat.optLong("view")) + "次观看" : "";
+            c.pubAt = firstPositive(it.optLong("pubdate"), it.optLong("ctime"));
             c.badge = formatDuration(it.optLong("duration", 0));
             // rcmd_reason 在热门接口里是对象 {content, corner_mark}，取 content
             JSONObject reason = it.optJSONObject("rcmd_reason");
@@ -105,6 +106,7 @@ final class BrowseApi {
             c.mid = owner != null ? owner.optLong("mid") : 0;
             JSONObject stat = it.optJSONObject("stat");
             c.duration = stat != null ? formatCount(stat.optLong("view")) + "次观看" : "";
+            c.pubAt = firstPositive(it.optLong("pubdate"), it.optLong("ctime"));
             c.badge = formatDuration(it.optLong("duration", 0));
             if (TextUtils.isEmpty(c.bvid)) continue;
             page.items.add(c);
@@ -143,6 +145,7 @@ final class BrowseApi {
             c.mid = owner != null ? owner.optLong("mid") : 0;
             JSONObject stat = it.optJSONObject("stat");
             c.duration = stat != null ? formatCount(stat.optLong("view")) + "次观看" : "";
+            c.pubAt = firstPositive(it.optLong("pubdate"), it.optLong("ctime"));
             c.badge = formatDuration(it.optLong("duration", 0));
             c.rank = i + 1;
             if (TextUtils.isEmpty(c.bvid)) continue;
@@ -244,9 +247,9 @@ final class BrowseApi {
         c.author = it.optString("author");
         c.mid = it.optLong("mid");
         c.duration = formatCount(it.optLong("play")) + "次观看";
-        // 搜索接口的 duration 是 "分:秒" 字符串
-        c.badge = it.optString("duration");
-        c.pubAt = it.optLong("pubdate");       // 发布时间（unix 秒）
+        // 搜索接口的 duration 是 "分:秒" 或 "时:分:秒" 字符串，统一成 xx:yy:zz（无小时时省略小时）
+        c.badge = formatDurationText(it.optString("duration"));
+        c.pubAt = firstPositive(it.optLong("pubdate"), it.optLong("ctime"));   // 发布时间（unix 秒）
         return c;
     }
 

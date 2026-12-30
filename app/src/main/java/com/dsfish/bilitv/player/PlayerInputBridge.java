@@ -187,7 +187,6 @@ final class PlayerInputBridge implements PlayerKeyDispatcher.Host,
             session.player.setPlayWhenReady(true);
             overlay.clearSeekFeedback();
             historyReporter.start();
-            overlay.showHud("播放中");
         }
     }
 
@@ -212,13 +211,16 @@ final class PlayerInputBridge implements PlayerKeyDispatcher.Host,
         playlist.show("播放列表");
     }
 
-    /** 打开 UP 主空间；mid 未知时先查 */
+    /** 打开 UP 主空间；mid 未知时先查（点播查视频 UP 主，直播按直播间号查主播 uid） */
     private void openSpace() {
         if (session.upMid > 0) {
             com.dsfish.bilitv.ui.SpaceActivity.start(activity, session.upMid, "");
             return;
         }
-        if (TextUtils.isEmpty(session.bvid)) {
+        final boolean live = session.isLive();
+        final String bvid = session.bvid;
+        final long roomId = session.roomId;
+        if (live ? roomId <= 0 : TextUtils.isEmpty(bvid)) {
             overlay.showHud("无法获取 UP 主信息");
             return;
         }
@@ -227,12 +229,16 @@ final class PlayerInputBridge implements PlayerKeyDispatcher.Host,
         upInfoJob = Async.go(activity, new Async.Task<Long>() {
             @Override
             public Long run() throws Exception {
-                return BiliApi.videoMid(session.bvid);
+                return live ? BiliApi.liveRoomOwner(roomId) : BiliApi.videoMid(bvid);
             }
         }, new Async.Callback<Long>() {
             @Override
             public void onSuccess(Long mid) {
                 if (session.destroyed || activity.isFinishing()) return;
+                // 请求期间切了视频 / 直播：旧目标的 mid 丢弃，不误写 upMid 也不打开错误的 UP 空间
+                boolean sameTarget = live ? (session.isLive() && session.roomId == roomId)
+                        : (!session.isLive() && bvid.equals(session.bvid));
+                if (!sameTarget) return;
                 session.upMid = mid == null ? 0 : mid;
                 if (session.upMid > 0) {
                     com.dsfish.bilitv.ui.SpaceActivity.start(activity, session.upMid, "");
@@ -244,6 +250,9 @@ final class PlayerInputBridge implements PlayerKeyDispatcher.Host,
             @Override
             public void onError(Exception e) {
                 if (session.destroyed || activity.isFinishing()) return;
+                boolean sameTarget = live ? (session.isLive() && session.roomId == roomId)
+                        : (!session.isLive() && bvid.equals(session.bvid));
+                if (!sameTarget) return;
                 overlay.showHud("获取 UP 主信息失败");
             }
         });

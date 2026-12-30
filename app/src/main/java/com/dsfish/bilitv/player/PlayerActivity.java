@@ -60,6 +60,7 @@ public class PlayerActivity extends AppCompatActivity {
     private final Handler handler = new Handler(Looper.getMainLooper());
 
     private PlayerView playerView;
+    private DanmakuView danmakuView;
     private PlayerViewportController viewport;
     private PlayerOverlayController overlay;
     private PlayerDanmakuController danmaku;
@@ -95,7 +96,7 @@ public class PlayerActivity extends AppCompatActivity {
         startVideo(c, bvid, title, mid, 0, 0);
     }
 
-    /** 带续播位置与分 P cid 的入口（历史记录卡片用） */
+    /** 带续播位置与分 P cid 的入口（历史记录卡片用），直接全屏播放 */
     public static void startVideo(Context c, String bvid, String title, long mid,
                                   long cid, long resumeMs) {
         Intent i = new Intent(c, PlayerActivity.class);
@@ -198,7 +199,8 @@ public class PlayerActivity extends AppCompatActivity {
         contentBridge = new PlayerContentBridge(this, session, viewport);
         overlay = new PlayerOverlayController(this, root, contentBridge);
         PlayerStatusBridge statusBridge = new PlayerStatusBridge(this, session);
-        danmaku = new PlayerDanmakuController(this, findViewById(R.id.danmaku_view), statusBridge);
+        danmakuView = findViewById(R.id.danmaku_view);
+        danmaku = new PlayerDanmakuController(this, danmakuView, statusBridge);
         danmaku.applySettings(DmSettings.on(), DmSettings.sizeSp(),
                 DmSettings.alpha(), DmSettings.max());
         subtitles = new PlayerSubtitleController(this, findViewById(R.id.subtitle_text));

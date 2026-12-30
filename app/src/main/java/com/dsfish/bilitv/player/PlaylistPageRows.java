@@ -15,13 +15,19 @@ import com.dsfish.bilitv.R;
 import com.dsfish.bilitv.api.BiliApi;
 
 /**
- * 播放列表面板上半区的分 P / 合集剧集行渲染与翻页状态。
- * 只负责当前页行的展示、分页指示和点击选择；标题、相关推荐和自动连播由 PlaylistController 协调。
+ * 播放列表面板的分 P / 合集剧集行渲染与翻页状态。
+ * 只负责当前页行的展示、分页指示和点击选择；标题与自动连播由 PlaylistController 协调。
  */
 final class PlaylistPageRows {
 
     interface Host {
         void playPage(int page);
+
+        /** 非第 1 页第 0 行按上：翻到上一页并聚焦末行；返回 true 表示已消费。 */
+        boolean turnPrevPageOnUpAtTop();
+
+        /** 非末页最后一行按下：翻到下一页并聚焦首行；返回 true 表示已消费。 */
+        boolean turnNextPageOnDownAtBottom();
     }
 
     private final Activity activity;
@@ -79,14 +85,17 @@ final class PlaylistPageRows {
         return true;
     }
 
-    /** 分P 列表：只渲染当前页（PAGE_SIZE 条），左右键整页翻。 */
-    void fillRows() {
+    /**
+     * 分P 列表：只渲染当前页（PAGE_SIZE 条），左右键整页翻。
+     * focusRowIndex >= 0 时聚焦该页内下标的行（如从下一页按上返回聚焦上一页末行）；-1 聚焦当前集，无当前集聚焦首行。
+     */
+    void fillRows(final int focusRowIndex) {
         final int total = pages.size();
         final int from = listPage * PlaylistPages.PAGE_SIZE;
         final int to = Math.min(total, from + PlaylistPages.PAGE_SIZE);
+        final int pageCount = Math.max(1, (total + PlaylistPages.PAGE_SIZE - 1) / PlaylistPages.PAGE_SIZE);
         if (nextPageView != null) {
             nextPageView.setVisibility(View.VISIBLE);
-            int pageCount = Math.max(1, (total + PlaylistPages.PAGE_SIZE - 1) / PlaylistPages.PAGE_SIZE);
             nextPageView.setText("第 " + (listPage + 1) + " / " + pageCount + " 页"
                     + " · " + (from + 1) + "-" + to + " / " + total + " 集"
                     + " · 左右键翻页");
@@ -140,14 +149,40 @@ final class PlaylistPageRows {
             nextItems.addView(row, lp);
             if (cur) curRow = row;
         }
-        // 上下焦点不越出本页顶部；末格 ↓ 留给焦点系统（下面还接着「相关视频」）
+        // 第 0 行自锁兜底不越出面板；非第 1 页时在焦点自锁前拦截上键翻到上一页。
+        // 末行自锁兜底不越出面板；非末页时末行拦截下键翻到下一页。
+        // 面板已移除相关视频，最后一页末行按下键留在末行，不再跳出面板。
         int n = nextItems.getChildCount();
         for (int i = 0; i < n; i++) {
-            View v = nextItems.getChildAt(i);
+            final View v = nextItems.getChildAt(i);
             if (i == 0) v.setNextFocusUpId(v.getId());
+            if (i == n - 1) v.setNextFocusDownId(v.getId());
+            final boolean canTurnUp = i == 0 && listPage > 0;
+            final boolean canTurnDown = i == n - 1 && listPage < pageCount - 1;
+            if (!canTurnUp && !canTurnDown) continue;
+            v.setOnKeyListener(new View.OnKeyListener() {
+                @Override
+                public boolean onKey(View view, int keyCode, android.view.KeyEvent event) {
+                    if (event.getAction() != android.view.KeyEvent.ACTION_DOWN) return false;
+                    if (canTurnUp && keyCode == android.view.KeyEvent.KEYCODE_DPAD_UP) {
+                        return host.turnPrevPageOnUpAtTop();
+                    }
+                    if (canTurnDown && keyCode == android.view.KeyEvent.KEYCODE_DPAD_DOWN) {
+                        return host.turnNextPageOnDownAtBottom();
+                    }
+                    return false;
+                }
+            });
         }
         if (nextScroll != null) nextScroll.scrollTo(0, 0);
-        final View focus = curRow != null ? curRow : (n > 0 ? nextItems.getChildAt(0) : null);
+        final View focus;
+        if (n <= 0) {
+            focus = null;
+        } else if (focusRowIndex >= 0) {
+            focus = nextItems.getChildAt(Math.min(focusRowIndex, n - 1));
+        } else {
+            focus = curRow != null ? curRow : nextItems.getChildAt(0);
+        }
         if (focus != null) focus.post(new Runnable() {
             @Override
             public void run() {

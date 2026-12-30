@@ -230,7 +230,7 @@ final class SettingsPanels {
         });
     }
 
-    /** 二级：界面（目前只有「收藏 Tab 显示 / 隐藏」） */
+    /** 二级：界面（收藏 Tab 显示 / 隐藏） */
     PanelSpec ui() {
         final OptionPanel panel = new OptionPanel(activity);
         final OptionPanel.Group gFav = panel.addGroup("收藏 Tab",

@@ -7,6 +7,7 @@ import android.text.InputType;
 import android.view.KeyEvent;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.ViewTreeObserver;
 import android.view.WindowManager;
 import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputMethodManager;
@@ -208,12 +209,34 @@ public final class DanmakuBlockDialog {
             lp.bottomMargin = dp(context, 4);
             box.addView(input, lp);
 
+            // 焦点落到输入框就主动弹出输入法（电视端只聚焦 EditText 不会自动弹）
+            input.setOnFocusChangeListener(new View.OnFocusChangeListener() {
+                @Override
+                public void onFocusChange(View v, boolean hasFocus) {
+                    if (hasFocus) {
+                        showKeyboard(input);
+                    } else {
+                        hideKeyboard(context, input);
+                    }
+                }
+            });
+            input.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    showKeyboard(input);
+                }
+            });
+
             final AlertDialog addDialog = new AlertDialog.Builder(context)
                     .setTitle("添加弹幕屏蔽词")
                     .setView(box)
                     .setPositiveButton("添加", null)
                     .setNegativeButton("取消", null)
                     .create();
+            if (addDialog.getWindow() != null) {
+                addDialog.getWindow().setSoftInputMode(
+                        WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE);
+            }
             addDialog.setOnShowListener(new DialogInterface.OnShowListener() {
                 @Override
                 public void onShow(DialogInterface d) {
@@ -275,30 +298,42 @@ public final class DanmakuBlockDialog {
                             View focus = addDialog.getCurrentFocus();
                             if (keyCode == KeyEvent.KEYCODE_DPAD_UP && (focus == pos || focus == neg)) {
                                 input.requestFocus();
+                                showKeyboard(input);
                                 return true;
                             }
                             if (keyCode == KeyEvent.KEYCODE_DPAD_DOWN && focus == input && pos != null) {
+                                hideKeyboard(context, input);
                                 pos.requestFocus();
+                                return true;
+                            }
+                            if ((keyCode == KeyEvent.KEYCODE_DPAD_CENTER
+                                    || keyCode == KeyEvent.KEYCODE_ENTER
+                                    || keyCode == KeyEvent.KEYCODE_NUMPAD_ENTER)
+                                    && focus == input) {
+                                showKeyboard(input);
                                 return true;
                             }
                             return false;
                         }
                     });
                     input.requestFocus();
-                    if (addDialog.getWindow() != null) {
-                        addDialog.getWindow().setSoftInputMode(
-                                WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE);
-                    }
-                    input.post(new Runnable() {
+                    input.getViewTreeObserver().addOnWindowFocusChangeListener(
+                            new ViewTreeObserver.OnWindowFocusChangeListener() {
+                                @Override
+                                public void onWindowFocusChanged(boolean hasFocus) {
+                                    if (hasFocus && addDialog.isShowing() && input.hasFocus()) {
+                                        showKeyboard(input);
+                                    }
+                                }
+                            });
+                    input.postDelayed(new Runnable() {
                         @Override
                         public void run() {
-                            InputMethodManager imm = (InputMethodManager)
-                                    context.getSystemService(Context.INPUT_METHOD_SERVICE);
-                            if (imm != null) {
-                                imm.showSoftInput(input, InputMethodManager.SHOW_IMPLICIT);
+                            if (addDialog.isShowing() && input.hasFocus()) {
+                                showKeyboard(input);
                             }
                         }
-                    });
+                    }, 220L);
                 }
             });
             addDialog.show();
@@ -415,6 +450,15 @@ public final class DanmakuBlockDialog {
                 return false;
             }
         });
+    }
+
+    private static void showKeyboard(View view) {
+        if (view == null || view.getWindowToken() == null) return;
+        InputMethodManager imm = (InputMethodManager)
+                view.getContext().getSystemService(Context.INPUT_METHOD_SERVICE);
+        if (imm == null) return;
+        if (!view.hasFocus()) view.requestFocus();
+        imm.showSoftInput(view, InputMethodManager.SHOW_IMPLICIT);
     }
 
     private static void hideKeyboard(Context context, View view) {

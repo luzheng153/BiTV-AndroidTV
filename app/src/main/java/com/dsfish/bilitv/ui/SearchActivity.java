@@ -10,6 +10,7 @@ import android.text.TextWatcher;
 import android.view.KeyEvent;
 import android.view.View;
 import android.view.inputmethod.EditorInfo;
+import android.view.inputmethod.InputMethodManager;
 import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.TextView;
@@ -57,6 +58,17 @@ public class SearchActivity extends AppCompatActivity {
     private int suggestSeq = 0;
     private Runnable pendingSuggest;
 
+    /** 聚焦输入框后延迟弹出输入法：等窗口拿到焦点、输入连接建立后再请求，避免请求落空。 */
+    private final Runnable showImeRunnable = new Runnable() {
+        @Override
+        public void run() {
+            if (input == null || isFinishing() || isDestroyed()) return;
+            if (!input.hasFocus()) return;
+            InputMethodManager imm = (InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
+            if (imm != null) imm.showSoftInput(input, InputMethodManager.SHOW_IMPLICIT);
+        }
+    };
+
     @Override
     protected void onCreate(@Nullable Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
@@ -100,6 +112,24 @@ public class SearchActivity extends AppCompatActivity {
         btnSearch.setOnFocusChangeListener(FocusEffect.INSTANCE);
         btnCancel.setOnFocusChangeListener(FocusEffect.INSTANCE);
         btnClearHistory.setOnFocusChangeListener(FocusEffect.INSTANCE);
+        // 焦点落到搜索框就主动弹出输入法（电视端只聚焦 EditText 不会自动弹），
+        // 焦点离开输入框时收起，和按 ↓ 收起键盘的行为保持一致。
+        input.setOnFocusChangeListener(new View.OnFocusChangeListener() {
+            @Override
+            public void onFocusChange(View v, boolean hasFocus) {
+                if (hasFocus) {
+                    showImeDelayed();
+                } else {
+                    hideIme();
+                }
+            }
+        });
+        input.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                showImeDelayed();
+            }
+        });
         input.setNextFocusDownId(R.id.btn_search);
         btnSearch.setNextFocusUpId(R.id.input);
         btnCancel.setNextFocusUpId(R.id.input);
@@ -157,7 +187,16 @@ public class SearchActivity extends AppCompatActivity {
         loadHistory();
         renderHistory();
         input.requestFocus();
+        showImeDelayed();
         scheduleSuggest();
+    }
+
+    @Override
+    public void onWindowFocusChanged(boolean hasFocus) {
+        super.onWindowFocusChanged(hasFocus);
+        if (hasFocus && input != null && input.hasFocus()) {
+            showImeDelayed();
+        }
     }
 
     // ================= 搜索联想 =================
@@ -435,8 +474,17 @@ public class SearchActivity extends AppCompatActivity {
         return Math.round(v * getResources().getDisplayMetrics().density);
     }
 
+    private void showImeDelayed() {
+        if (input == null) return;
+        input.removeCallbacks(showImeRunnable);
+        input.postDelayed(showImeRunnable, 180L);
+    }
+
     private void hideIme() {
         try {
+            if (input != null) {
+                input.removeCallbacks(showImeRunnable);
+            }
             android.view.inputmethod.InputMethodManager imm =
                     (android.view.inputmethod.InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
             if (imm != null) imm.hideSoftInputFromWindow(input.getWindowToken(), 0);
@@ -477,12 +525,16 @@ public class SearchActivity extends AppCompatActivity {
             boolean isOk = code == KeyEvent.KEYCODE_DPAD_CENTER
                     || code == KeyEvent.KEYCODE_ENTER
                     || code == KeyEvent.KEYCODE_NUMPAD_ENTER;
-            if (isOk && input.hasFocus()
-                    && input.getText().toString().trim().length() > 0) {
-                // 只在输入框本身有焦点时才把 OK 键截成「提交搜索」。
-                // 以前不看焦点：输入框里还有字时，焦点在「取消」或历史词上按 OK
-                // 也只会再搜一次，这两个控件等于按不动。
-                submit();
+            if (isOk && input.hasFocus()) {
+                if (input.getText().toString().trim().length() > 0) {
+                    // 只在输入框本身有焦点时才把 OK 键截成「提交搜索」。
+                    // 以前不看焦点：输入框里还有字时，焦点在「取消」或历史词上按 OK
+                    // 也只会再搜一次，这两个控件等于按不动。
+                    submit();
+                } else {
+                    // 输入框为空时按 OK 用来唤出输入法
+                    showImeDelayed();
+                }
                 return true;
             }
         }
@@ -491,6 +543,7 @@ public class SearchActivity extends AppCompatActivity {
 
     @Override
     protected void onDestroy() {
+        if (input != null) input.removeCallbacks(showImeRunnable);
         suggestSeq++;
         suggestHandler.removeCallbacksAndMessages(null);
         if (suggestJob != null) {

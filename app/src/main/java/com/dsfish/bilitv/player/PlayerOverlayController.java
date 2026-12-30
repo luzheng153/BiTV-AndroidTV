@@ -28,6 +28,18 @@ final class PlayerOverlayController {
         boolean pagesIsSeason();
 
         String fullTitle();
+
+        /** 暂停状态切换（true=刚暂停）：用于按需拉取当前视频的播放量 / 简介等暂停展示信息。 */
+        void onPauseState(boolean paused);
+
+        /** 暂停时展示的清晰度 / 编码 / 音频信息（如「视频 · 1080P 高码率 · AVC/H.264 · AAC · 分轨」），没有时返回空串。 */
+        String pausePlayInfoText();
+
+        /** 暂停时展示的播放数据（如「播放 3.8万 · 2026-12-26」），没有时返回空串。 */
+        String pauseMetaText();
+
+        /** 暂停时展示的视频简介，没有时返回空串。 */
+        String pauseDescText();
     }
 
     private final Activity activity;
@@ -45,8 +57,16 @@ final class PlayerOverlayController {
     private final TextView clockText;
     /** 暂停水印（小电视 + 两根竖条） */
     private final PauseWatermark pauseMark;
+    /** 暂停时左上角的信息块：完整标题 + 播放数据 + 简介 */
+    private final View pauseInfo;
     /** 暂停时左上角的完整标题（不省略） */
     private final TextView titleText;
+    /** 暂停时的清晰度 / 编码 / 音频信息 */
+    private final TextView pausePlayInfo;
+    /** 暂停时的播放数据（播放量 · 上传日期） */
+    private final TextView pauseMeta;
+    /** 暂停时的视频简介 */
+    private final TextView pauseDesc;
 
     private long clockShownMin = -1;
     private final java.text.SimpleDateFormat clockFmt =
@@ -57,6 +77,16 @@ final class PlayerOverlayController {
     private long timeShowUntil = 0;
     /** 上一次渲染标题用的 key，避免每帧重建字符串 */
     private String titleKey = "";
+    /** 上一次渲染的暂停清晰度信息 / 播放数据 / 简介文字，避免每帧重复 setText */
+    private String pausePlayInfoKey = "";
+    private String pauseMetaKey = "";
+    private String pauseDescKey = "";
+    /** 上一帧是否处于暂停展示，用于只在「刚暂停」时通知拉取播放数据 */
+    private boolean wasPaused = false;
+    /** 起播信息块的显示截止时间（elapsedRealtime）：从视频卡片直接进全屏播放时用暂停信息块样式显示 4 秒 */
+    private long startInfoEndAt = 0;
+    /** 起播信息块是否已触发拉取播放数据 / 简介 */
+    private boolean startInfoNotified = false;
     /** 上次算过「是否整点」的秒，避免每帧都读 Calendar */
     private long clockCalcSec = -1;
     private boolean clockTopOfHour = false;
@@ -78,7 +108,11 @@ final class PlayerOverlayController {
         timeText = root.findViewById(R.id.time_text);
         clockText = root.findViewById(R.id.clock_text);
         pauseMark = root.findViewById(R.id.pause_watermark);
+        pauseInfo = root.findViewById(R.id.pause_info);
         titleText = root.findViewById(R.id.title_text);
+        pausePlayInfo = root.findViewById(R.id.pause_play_info);
+        pauseMeta = root.findViewById(R.id.pause_meta);
+        pauseDesc = root.findViewById(R.id.pause_desc);
     }
 
     void setLoadingVisible(boolean visible) {
@@ -104,6 +138,18 @@ final class PlayerOverlayController {
     void hideHudNow() {
         handler.removeCallbacks(hideHud);
         if (hudText != null) hudText.setVisibility(View.GONE);
+    }
+
+    /**
+     * 从视频卡片直接进入全屏播放时，左上角用「暂停信息块」同款样式（标题 / 清晰度 / 播放数据 / 简介）显示起播信息，
+     * 持续 durationMs 后自动消失。
+     */
+    void showStartInfo(long durationMs) {
+        if (pauseInfo == null) return;
+        startInfoEndAt = SystemClock.elapsedRealtime() + durationMs;
+        startInfoNotified = false;
+        titleKey = "";
+        pausePlayInfoKey = "";
     }
 
     /** 拖动 / 快进结束后让时间文字继续显示 3 秒。 */
@@ -157,7 +203,7 @@ final class PlayerOverlayController {
         }
     }
 
-    /** 暂停时显示小电视水印 + 完整标题，播放中隐藏。 */
+    /** 暂停时显示小电视水印；左上角信息块在「暂停」和「起播后的前几秒」显示（标题 / 清晰度 / 播放数据 / 简介）。 */
     private void updatePauseMark(Player player, boolean prepared) {
         if (pauseMark == null) return;
         // 缓冲中优先显示「加载」那只小电视：两个图标都画在画面正中，同时出来会叠成一坨
@@ -165,10 +211,22 @@ final class PlayerOverlayController {
         boolean paused = prepared && player != null && !player.getPlayWhenReady() && !buffering;
         int want = paused ? View.VISIBLE : View.GONE;
         if (pauseMark.getVisibility() != want) pauseMark.setVisibility(want);
+        if (paused != wasPaused) {
+            wasPaused = paused;
+            if (paused && titleProvider != null) titleProvider.onPauseState(true);
+        }
 
-        // 暂停时左上角显示完整标题（自动换行，最多 4 行）
-        if (titleText != null) {
-            if (paused) {
+        // 起播信息块：暂停信息块同款样式，只在起播后的前几秒（或暂停时）显示
+        boolean showStartInfo = SystemClock.elapsedRealtime() < startInfoEndAt;
+        boolean showInfo = paused || showStartInfo;
+        if (showStartInfo && !startInfoNotified && titleProvider != null) {
+            startInfoNotified = true;
+            titleProvider.onPauseState(true);
+        }
+
+        // 左上角显示完整标题 + 清晰度信息 + 播放数据 + 简介（自动换行）
+        if (pauseInfo != null) {
+            if (showInfo) {
                 // 每帧都会调用，只有标题/集数变了才重建字符串
                 String base = titleProvider.baseTitle();
                 String key = (base == null ? "" : base) + "#"
@@ -178,25 +236,56 @@ final class PlayerOverlayController {
                 if (!key.equals(titleKey)) {
                     titleKey = key;
                     String t = titleProvider.fullTitle();
-                    titleText.setText(TextUtils.isEmpty(t) ? "" : t);
+                    if (titleText != null) titleText.setText(TextUtils.isEmpty(t) ? "" : t);
+                }
+                // 清晰度 / 编码 / 音频信息（起播时不再弹 HUD，只在暂停时展示）
+                String playInfo = titleProvider.pausePlayInfoText();
+                if (playInfo == null) playInfo = "";
+                if (!playInfo.equals(pausePlayInfoKey)) {
+                    pausePlayInfoKey = playInfo;
+                    if (pausePlayInfo != null) {
+                        pausePlayInfo.setText(playInfo);
+                        pausePlayInfo.setVisibility(playInfo.isEmpty() ? View.GONE : View.VISIBLE);
+                    }
+                }
+                // 播放数据（播放量 · 上传时间）与视频简介：接口回来后下一帧自动刷新
+                String meta = titleProvider.pauseMetaText();
+                if (meta == null) meta = "";
+                if (!meta.equals(pauseMetaKey)) {
+                    pauseMetaKey = meta;
+                    if (pauseMeta != null) {
+                        pauseMeta.setText(meta);
+                        pauseMeta.setVisibility(meta.isEmpty() ? View.GONE : View.VISIBLE);
+                    }
+                }
+                String desc = titleProvider.pauseDescText();
+                if (desc == null) desc = "";
+                if (!desc.equals(pauseDescKey)) {
+                    pauseDescKey = desc;
+                    if (pauseDesc != null) {
+                        pauseDesc.setText(desc);
+                        pauseDesc.setVisibility(desc.isEmpty() ? View.GONE : View.VISIBLE);
+                    }
                 }
             }
-            if (titleText.getVisibility() != want) titleText.setVisibility(want);
+            int infoWant = showInfo ? View.VISIBLE : View.GONE;
+            if (pauseInfo.getVisibility() != infoWant) pauseInfo.setVisibility(infoWant);
         }
-        // 标题占了左上角，把顶部的提示（已暂停 / 清晰度 等）压到标题下方
-        alignHudUnderTitle(paused);
+        // 信息块占了左上角，把顶部的提示（已暂停 / 清晰度 等）压到信息块下方
+        alignHudUnderTitle(showInfo);
     }
 
-    /** 暂停时标题在左上角，顶部提示条自动挪到标题下面，避免叠在一起。 */
+    /** 信息块在左上角时，顶部提示条自动挪到信息块下面，避免叠在一起。 */
     private void alignHudUnderTitle(boolean paused) {
         if (hudText == null) return;
         android.view.ViewGroup.LayoutParams lp = hudText.getLayoutParams();
         if (!(lp instanceof FrameLayout.LayoutParams)) return;
         FrameLayout.LayoutParams flp = (FrameLayout.LayoutParams) lp;
         int want = dp(32);
-        if (paused && titleText != null && titleText.getVisibility() == View.VISIBLE
-                && titleText.getHeight() > 0) {
-            want = Math.max(dp(32), titleText.getTop() + titleText.getHeight() + dp(10));
+        View anchor = pauseInfo != null ? pauseInfo : titleText;
+        if (paused && anchor != null && anchor.getVisibility() == View.VISIBLE
+                && anchor.getHeight() > 0) {
+            want = Math.max(dp(32), anchor.getTop() + anchor.getHeight() + dp(10));
         }
         if (flp.topMargin != want) {
             flp.topMargin = want;

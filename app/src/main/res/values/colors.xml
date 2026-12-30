@@ -14,4 +14,6 @@
     <color name="scrim">#B3000000</color>
     <!-- 标题 / 右上角时钟 / 开播操作提示专用浅底：约 35% 黑（65% 透光），减轻遮挡 -->
     <color name="scrim_light">#59000000</color>
+    <!-- 播放中 HUD 提示（快进/快退 N 秒等）底：scrim #B3000000（70% 黑）透明度提高 50%，alpha 0xB3 → 0x59（约 35% 黑） -->
+    <color name="scrim_hud">#59000000</color>
 </resources>

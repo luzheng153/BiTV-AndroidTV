@@ -47,6 +47,9 @@ final class PlayerPlaybackBridge implements PlayerPlaybackEngine.Host,
 
     private final PlayerActivity activity;
     private final PlayerSession session;
+
+    /** 已经弹过起播信息块的「视频 + 分P」key，避免同一内容重复起播时反复弹 */
+    private String startInfoKey = "";
     private final PlayerView playerView;
     private final PlayerViewportController viewport;
     private final PlayerOverlayController overlay;
@@ -202,6 +205,8 @@ final class PlayerPlaybackBridge implements PlayerPlaybackEngine.Host,
                 if (state == Player.STATE_READY) {
                     overlay.setLoadingVisible(false);
                     justEnded = false;
+                    // 重新就绪（用户按确定重播、手动切集或新流起播）时取消旧的自动连播倒计时，避免误跳
+                    playlist.stopAutoNext();
                     final long rebufferStart = session.rebufferStartAtMs;
                     final long nowElapsed = android.os.SystemClock.elapsedRealtime();
                     if (rebufferStart > 0) {
@@ -354,6 +359,7 @@ final class PlayerPlaybackBridge implements PlayerPlaybackEngine.Host,
         }
         session.prepared = false;
         session.vodStallFailedNotified = false;
+        session.playInfoText = "";
         monitor.resetForNewLoad();
         session.rebufferStartAtMs = 0;
         prefetchPlanner.cancelScheduled();
@@ -439,6 +445,18 @@ final class PlayerPlaybackBridge implements PlayerPlaybackEngine.Host,
     @Override
     public void showHud(String text) {
         overlay.showHud(text);
+    }
+
+    @Override
+    public void setPlayInfo(String text) {
+        session.playInfoText = text == null ? "" : text;
+        // 从视频卡片直接进入全屏播放（或切到新视频 / 新分P）时，用左上角信息块样式显示起播信息 4 秒；
+        // 同一个视频/分P 重复起播（如切清晰度）不重复弹
+        String key = session.isPgc() ? ("pgc:" + session.epId) : (session.bvid + "#" + session.cid);
+        if (!key.equals(startInfoKey)) {
+            startInfoKey = key;
+            overlay.showStartInfo(4000);
+        }
     }
 
     // ================= PlayerPlaybackMonitor.Host =================

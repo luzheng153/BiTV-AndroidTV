@@ -58,7 +58,7 @@ final class PlayerKeyDispatcher {
         // 不要触发快进快退、暂停和 UP 主空间
         if (playlist.isPanelVisible()) {
             // 左右键：整页翻；上下键和确定键交给焦点系统。
-            // 焦点已经落在「相关视频」行上时左右键不翻分P页，避免把正在选的相关视频顶掉
+            // 面板内只有分 P / 剧集行，保留相关视频标签兼容判断（当前恒为 false）
             if (keyCode == KeyEvent.KEYCODE_DPAD_LEFT || keyCode == KeyEvent.KEYCODE_DPAD_RIGHT) {
                 View f = host.getCurrentFocusView();
                 if (f != null && playlist.isRelatedTag(f.getTag())) return RESULT_CONSUMED;
@@ -130,13 +130,10 @@ final class PlayerKeyDispatcher {
                 return RESULT_CONSUMED;
             }
             case KeyEvent.KEYCODE_DPAD_UP: {
-                // 上键统一打开 UP 主空间；列表开着时交给 super 给焦点系统
+                // 上键只进 UP 主空间（普通视频按当前视频 UP 主 mid，未知时查接口；直播 / 番剧拿不到 UP 主时由 openSpace 提示）；
+                // 播放列表面板开着时交给 super 给焦点系统
                 if (playlist.isPanelVisible()) {
                     return RESULT_SUPER;
-                }
-                if (host.isLive() || host.isPgc()) {
-                    overlay.showHud("直播/番剧不支持查看 UP 主空间");
-                    return RESULT_CONSUMED;
                 }
                 host.openUpSpace();
                 return RESULT_CONSUMED;
@@ -153,9 +150,8 @@ final class PlayerKeyDispatcher {
             }
             case KeyEvent.KEYCODE_BACK: {
                 if (playlist.isPanelVisible()) {
-                    boolean counting = playlist.isAutoNextCounting();
+                    // 打开面板时已取消自动连播倒计时并收起倒计时 HUD，这里只需关面板
                     playlist.hide();
-                    if (counting) overlay.showHud("已取消自动播放");
                     return RESULT_CONSUMED;
                 }
                 long now = SystemClock.elapsedRealtime();

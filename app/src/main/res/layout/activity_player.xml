@@ -5,6 +5,15 @@
     android:background="@android:color/black"
     xmlns:app="http://schemas.android.com/apk/res-auto">
 
+    <!-- 播放舞台：视频画面铺满全屏 -->
+    <FrameLayout
+        android:id="@+id/video_stage"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:clickable="true"
+        android:focusable="true"
+        android:focusableInTouchMode="true">
+
     <!-- 自带控制条（三角播放 / 快进图案）已关闭，画面下方只留一条细进度条 -->
     <com.google.android.exoplayer2.ui.PlayerView
         android:id="@+id/player_view"
@@ -63,18 +72,6 @@
         android:background="@drawable/bg_scrim"
         android:visibility="gone" />
 
-    <TextView
-        android:id="@+id/hud_text"
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:layout_gravity="top|center_horizontal"
-        android:layout_marginTop="32dp"
-        android:padding="14dp"
-        android:textSize="22sp"
-        android:textColor="#FFFFFFFF"
-        android:background="@drawable/bg_scrim"
-        android:visibility="gone" />
-
     <!-- 暂停时 / 整点时的系统时间，显示在画面右上角 -->
     <TextView
         android:id="@+id/clock_text"
@@ -93,27 +90,80 @@
         android:focusable="false"
         android:visibility="gone" />
 
-    <!-- 暂停时显示完整标题（不省略、可换行），播放中隐藏 -->
-    <TextView
-        android:id="@+id/title_text"
+    <!-- 暂停时左上角的信息块：完整标题 + 播放数据 + 视频简介（播放中隐藏） -->
+    <LinearLayout
+        android:id="@+id/pause_info"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
         android:layout_gravity="top|left"
         android:layout_marginTop="20dp"
         android:layout_marginLeft="32dp"
         android:layout_marginRight="180dp"
-        android:maxWidth="620dp"
+        android:orientation="vertical"
         android:paddingLeft="14dp"
         android:paddingRight="14dp"
         android:paddingTop="8dp"
         android:paddingBottom="8dp"
-        android:textSize="22sp"
-        android:lineSpacingExtra="4dp"
-        android:maxLines="4"
-        android:textColor="#F2FFFFFF"
         android:background="@drawable/bg_scrim_light"
         android:focusable="false"
-        android:visibility="gone" />
+        android:clickable="false"
+        android:visibility="gone">
+
+        <!-- 完整标题（不省略、可换行） -->
+        <TextView
+            android:id="@+id/title_text"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:maxWidth="620dp"
+            android:textSize="22sp"
+            android:lineSpacingExtra="4dp"
+            android:maxLines="4"
+            android:textColor="#F2FFFFFF"
+            android:focusable="false" />
+
+        <!-- 清晰度 / 编码 / 音频信息（如「视频 · 1080P 高码率 · AVC/H.264 · AAC · 分轨」），只在暂停时显示 -->
+        <TextView
+            android:id="@+id/pause_play_info"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="6dp"
+            android:maxWidth="620dp"
+            android:textSize="13sp"
+            android:maxLines="2"
+            android:ellipsize="end"
+            android:textColor="#99FFFFFF"
+            android:focusable="false"
+            android:visibility="gone" />
+
+        <!-- 播放数据：播放量 · 上传时间 -->
+        <TextView
+            android:id="@+id/pause_meta"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="6dp"
+            android:maxWidth="620dp"
+            android:textSize="15sp"
+            android:maxLines="1"
+            android:ellipsize="end"
+            android:textColor="#CCFFFFFF"
+            android:focusable="false"
+            android:visibility="gone" />
+
+        <!-- 视频简介 -->
+        <TextView
+            android:id="@+id/pause_desc"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:maxWidth="620dp"
+            android:textSize="14sp"
+            android:lineSpacingExtra="3dp"
+            android:maxLines="5"
+            android:ellipsize="end"
+            android:textColor="#B3FFFFFF"
+            android:focusable="false"
+            android:visibility="gone" />
+    </LinearLayout>
 
     <!-- 暂停水印：画面正中两根肥竖条（30% 乳白），不影响按键 -->
     <com.dsfish.bilitv.player.PauseWatermark
@@ -146,6 +196,23 @@
         android:focusable="false"
         android:visibility="gone" />
 
+    </FrameLayout>
+    <!-- 播放舞台结束 -->
+
+    <!-- 顶部 HUD（快进快退 / 清晰度 / 倒计时换集等提示）：挂在根布局而不是 video_stage 里。
+         video_stage 在视频详情页会缩成 352×225dp 的迷你播放器，HUD 若还留在里面会被裁在迷你画面里；
+         放根布局后全屏沿用 top|center_horizontal + 32dp，详情页也按整屏宽度正常显示。 -->
+    <TextView
+        android:id="@+id/hud_text"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="top|center_horizontal"
+        android:layout_marginTop="32dp"
+        android:padding="14dp"
+        android:textSize="22sp"
+        android:textColor="#FFFFFFFF"
+        android:background="@drawable/bg_scrim_hud"
+        android:visibility="gone" />
 
     <!-- 播放列表：占屏幕右侧 40%（384dp = 960dp 屏宽的 40%），左右键整页翻 -->
     <LinearLayout
@@ -237,6 +304,6 @@
         android:textSize="16sp"
         android:textColor="#CCFFFFFF"
         android:background="@drawable/bg_scrim_light"
-        android:text="确定 暂停/继续 · 左右快进退 · 下键 选集/相关推荐 · 菜单键 设置 · 连按两次返回退出\n触摸 / 鼠标：点画面暂停 · 双击左右两侧快进退 · 长按开播放列表 · 右键开设置 · 拖底部进度条跳转" />
+        android:text="确定 暂停/继续 · 左右快进退 · 上键 UP主空间 · 下键 选集/相关推荐 · 菜单键 设置 · 连按两次返回退出\n触摸 / 鼠标：点画面暂停 · 双击左右两侧快进退 · 长按开播放列表 · 右键开设置 · 拖底部进度条跳转" />
 
 </FrameLayout>

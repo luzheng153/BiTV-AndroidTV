@@ -59,6 +59,9 @@ final class PlayerPlaybackEngine implements PlaybackMediaLauncher.Host {
         void cancelKeySeek();
 
         void showHud(String text);
+
+        /** 记录起播后的清晰度 / 编码 / 音频信息，只在暂停时展示。 */
+        void setPlayInfo(String text);
     }
 
     final AppCompatActivity activity;
@@ -133,6 +136,11 @@ final class PlayerPlaybackEngine implements PlaybackMediaLauncher.Host {
     @Override
     public void showHud(String text) {
         host.showHud(text);
+    }
+
+    @Override
+    public void setPlayInfo(String text) {
+        host.setPlayInfo(text);
     }
 
     @Override

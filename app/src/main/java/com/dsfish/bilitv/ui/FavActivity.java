@@ -93,7 +93,8 @@ public class FavActivity extends AppCompatActivity {
                     return;
                 }
                 if (item.type == CardItem.TYPE_VIDEO && !TextUtils.isEmpty(item.bvid)) {
-                    PlayerActivity.startVideo(FavActivity.this, item.bvid, item.title, item.mid);
+                    PlayerActivity.startVideo(FavActivity.this, item.bvid, item.title, item.mid,
+                            0, 0);
                 }
             }
         });
