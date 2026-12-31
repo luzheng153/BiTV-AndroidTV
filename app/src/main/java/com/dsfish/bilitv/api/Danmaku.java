@@ -41,7 +41,7 @@ public class Danmaku {
      * - 返回新的列表与新的 Item 副本，绝不修改入参，重复调用幂等安全；
      * - 保留首条 Item 的 timeMs（保持按时间升序，二分查找与进度对齐逻辑不用变）；
      * - 滚动 / 顶部 / 底部分开合并，避免固定弹幕和滚动弹幕混成一组；
-     * - 单组最多合并到 99 条，超出后重新起一组，避免屏幕上出现夸张的 ×9999。
+     * - 单组最多合并到 99 条，超出后重新起一组（仅做数量去重，界面不再显示重复次数）。
      */
     public static List<Item> mergeDuplicates(List<Item> src, long windowMs) {
         if (src == null || src.isEmpty()) return new ArrayList<>();

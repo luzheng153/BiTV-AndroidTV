@@ -14,6 +14,7 @@ import android.view.View;
 
 import com.dsfish.bilitv.api.Danmaku;
 import com.dsfish.bilitv.util.DanmakuBlockSettings;
+import com.dsfish.bilitv.util.DmSettings;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -32,6 +33,7 @@ import java.util.List;
  *
  * 规则：
  * - 滚动弹幕匀速横穿屏幕（7 秒走完屏宽），同一行不重叠；
+ * - 所有弹幕统一使用设置里的字号（含超长弹幕，不再自动缩字），黑色描边随字号等比缩放；
  * - 顶部 / 底部弹幕居中停留 4 秒；
  * - 同屏条数达到上限时，新弹幕直接丢弃（不排队），保证不超上限；
  * - 只画在画面上方 80% 区域，不压住底部控制条。
@@ -44,6 +46,14 @@ public class DanmakuView extends View {
     private static final long FIXED_MS = 4000L;
     /** 行高 = 字号 × 该系数 */
     private static final float ROW_RATIO = 1.35f;
+    /**
+     * 弹幕黑色描边宽度 = 字号 × 该系数。
+     * 参考 PiliPlus 安卓版弹幕描边（1.5 逻辑像素 / 15 逻辑像素字号 = 10%），
+     * 这里取 12% 让描边在亮画面和浅色文字上更醒目；描边随设置字号按同一比例缩放。
+     */
+    private static final float STROKE_RATIO = 0.12f;
+    /** 最小描边宽度（px）：小字号仍保留清晰黑边 */
+    private static final float MIN_STROKE_WIDTH_PX = 2f;
     /** 只占用画面上方 80% */
     private static final float AREA_RATIO = 0.80f;
     /** 底部固定弹幕占几行 */
@@ -52,8 +62,8 @@ public class DanmakuView extends View {
     private static final long SEEK_MS = 700L;
     /** 贴图缓存上限（按内存算，约 16MB，超出按 LRU 淘汰） */
     private static final int CACHE_BYTES = 8 * 1024 * 1024;
-    /** 单张贴图最大宽度，防止超长弹幕吃内存 */
-    private static final int BMP_MAX_W = 2048;
+    /** 单张贴图最大宽度，防止超长弹幕吃内存（超长滚动弹幕按原字号整条横穿屏幕，不改字号） */
+    private static final int BMP_MAX_W = 4096;
     /** 相同弹幕内容合并窗口（毫秒） */
     private static final long MERGE_WINDOW_MS = 8000L;
 
@@ -168,7 +178,8 @@ public class DanmakuView extends View {
         setFocusable(false);
         // 贴图和屏幕 1:1，关掉双线性过滤省一次采样
         bitmapPaint.setFilterBitmap(false);
-        applySettings(enabled, 24, alphaPct, maxCount);
+        applySettings(DmSettings.DEF_ON, DmSettings.DEF_SIZE,
+                DmSettings.DEF_ALPHA, DmSettings.DEF_MAX);
     }
 
     /** 应用设置：开关 / 字号(sp) / 透明度(0-100) / 同屏上限（只改简单数值，不改任何共享 Paint） */
@@ -206,7 +217,7 @@ public class DanmakuView extends View {
         return enabled;
     }
 
-    /** 载入弹幕（按时间升序）；窗口内同文弹幕合并成一条并标注 ×N，避免重复句占满同屏名额 */
+    /** 载入弹幕（按时间升序）；窗口内同文弹幕合并成一条，避免重复句占满同屏名额（不再拼接 ×N 后缀） */
     public void setData(List<Danmaku.Item> items) {
         clearActive();
         all.clear();
@@ -409,17 +420,18 @@ public class DanmakuView extends View {
         return true;
     }
 
-    /**
-     * 把一条弹幕（描边 + 填充）渲染成贴图并缓存。
-     * 命中缓存时几乎零成本，重复内容（常见短句）能显著复用。
-     * 所有绘制画笔均为方法内新建的局部对象，样式只由不可变 RenderSpec 决定，UI 与后台预渲染完全解耦。
-     */
-    private static String displayText(Danmaku.Item it) {
-        return it.repeat > 1 ? (it.text + " ×" + it.repeat) : it.text;
+
+    /** 上屏文本：重复合并的弹幕只显示原文，不再拼接「×数字」后缀；包级可见便于单测 */
+    static String displayText(Danmaku.Item it) {
+        return it.text;
     }
 
-    private static float baseStrokeWidthPx(float sizePx) {
-        return Math.max(2f, sizePx * 0.08f);
+    /**
+     * 弹幕文字黑色描边宽度（px）：按字号比例缩放并有最小值保底。
+     * 包级可见，便于纯 JVM 单测直接验证比例和下限。
+     */
+    static float baseStrokeWidthPx(float sizePx) {
+        return Math.max(MIN_STROKE_WIDTH_PX, sizePx * STROKE_RATIO);
     }
 
     private static String keyOf(String text, int color, RenderSpec spec) {
@@ -449,26 +461,20 @@ public class DanmakuView extends View {
         f.setTextSize(size);
         st.setTextSize(size);
         st.setStrokeWidth(baseStrokeWidthPx(size));
-        // 上限取「屏幕宽 - 边距」，超长弹幕按屏宽缩字号，整句都放得下
-        float maxW = Math.min(BMP_MAX_W - 24f, spec.viewWidth - 32f);
-        if (maxW < 200f) maxW = 200f;
+        // 所有弹幕统一使用设置里的字号，不因文字超长而缩小字号；
+        // 滚动弹幕允许贴图比屏幕宽，整条按原字号滚过屏幕；只有超过贴图宽度上限才省略截断
+        float maxW = BMP_MAX_W - 24f;
         float tw = f.measureText(text);
         if (tw > maxW) {
-            size = Math.max(size * 0.6f, size * (maxW / tw));
-            f.setTextSize(size);
-            st.setTextSize(size);
-            st.setStrokeWidth(Math.max(1.5f, size * 0.08f));
+            text = TextUtils.ellipsize(text, f, maxW, TextUtils.TruncateAt.END).toString();
             tw = f.measureText(text);
-            if (tw > maxW) {
-                text = TextUtils.ellipsize(text, f, maxW, TextUtils.TruncateAt.END).toString();
-                tw = f.measureText(text);
-            }
         }
 
         int pad = Math.max(2, (int) Math.ceil(st.getStrokeWidth()));
         int bw = (int) Math.ceil(tw) + pad * 2;
         if (bw <= 0) return null;
-        int bh = Math.max(1, (int) Math.ceil(size * 1.28f));
+        // 贴图高度额外加上描边宽度，避免加粗后的黑边在顶部 / 底部被裁掉
+        int bh = Math.max(1, (int) Math.ceil(size * 1.28f + st.getStrokeWidth()));
 
         Bitmap bmp;
         try {
@@ -481,7 +487,7 @@ public class DanmakuView extends View {
         float baseline = (bh - (fm.bottom - fm.top)) / 2f - fm.top;
         f.setColor(color | 0xFF000000);
         st.setColor(Color.BLACK);
-        // 先描黑边再填色，白色弹幕在亮画面上也能看清
+        // 先描黑边再填色：黑色描边宽度约为字号的 12%，白色 / 浅色弹幕在亮画面上也能看清
         c.drawText(text, pad, baseline, st);
         c.drawText(text, pad, baseline, f);
 

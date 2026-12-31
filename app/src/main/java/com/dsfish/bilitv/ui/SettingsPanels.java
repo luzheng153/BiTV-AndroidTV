@@ -20,7 +20,7 @@ import com.dsfish.bilitv.util.Sp;
 
 /**
  * 首页设置各二级面板的内容构建与保存逻辑：
- * 播放（解码 / CDN / 连播 / 1080P）、杜比、弹幕、推荐源、界面、缓存 / 诊断。
+ * 播放与解码、CDN 线路、连播与定时、弹幕设置、杜比音效、推荐与界面、缓存与诊断。
  * 弹窗的显示、返回与焦点恢复由 SettingsDialogController 统一负责。
  */
 final class SettingsPanels {
@@ -63,14 +63,49 @@ final class SettingsPanels {
         });
     }
 
-    /** 二级：播放相关 */
-    PanelSpec play() {
+    /** 二级：播放与解码（默认编码 + 免登录 1080P） */
+    PanelSpec playQuality() {
         final OptionPanel panel = new OptionPanel(activity);
-        final int oldCdn = CdnSettings.index();
         final OptionPanel.Group gCodec = panel.addGroup("默认解码方式",
                 new String[]{"HEVC / H.265 优先", "AVC / H.264 优先（默认）"},
                 host.getPrefCodec() == 7 ? 1 : 0);
         panel.addNote("选哪种编码就只用哪种；该编码没有可用轨道/流时才会自动换另一种。");
+        // 免登录 1080P（照 PiliPlus 的 p1080 / try_look=1）：未登录默认关、可手动开；
+        // 已登录账号固定关闭、禁止开启（整组只留一行，避免误选）。
+        final boolean loggedIn = Sp.isLogin();
+        final OptionPanel.Group gP1080;
+        if (loggedIn) {
+            gP1080 = panel.addGroup("免登录查看1080P视频",
+                    new String[]{"关闭（已登录账号，禁止开启）"}, 0);
+        } else {
+            gP1080 = panel.addGroup("免登录查看1080P视频",
+                    new String[]{"开启", "关闭（默认）"},
+                    PlaySettings.p1080Pref() ? 0 : 1);
+        }
+        panel.addNote(loggedIn
+                ? "已登录账号：清晰度按账号权限来，此项固定关闭、不可开启。"
+                : "仅未登录时可选：开启后取流会附带 try_look=1 向 B 站申请 1080P 试看档，"
+                + "能否拿到 1080P 以服务端实际返回为准；默认关闭，下次播放生效。");
+
+        return new PanelSpec("播放与解码", panel, new Runnable() {
+            @Override
+            public void run() {
+                boolean avc = gCodec.selected() == 1;
+                Sp.put("codec_pref", avc ? "7" : "12");
+                boolean p1080 = !Sp.isLogin() && gP1080.selected() == 0;
+                PlaySettings.setP1080(p1080);
+                Toast.makeText(activity,
+                        (avc ? "AVC 优先" : "HEVC 优先")
+                                + " · 免登录1080P" + (p1080 ? "开" : "关"),
+                        Toast.LENGTH_SHORT).show();
+            }
+        });
+    }
+
+    /** 二级：CDN 线路（测速 + 线路选择） */
+    PanelSpec cdn() {
+        final OptionPanel panel = new OptionPanel(activity);
+        final int oldCdn = CdnSettings.index();
         // CDN 测速改成按钮：焦点落在这一行、按 OK 才开始测（以前是「开启 / 关闭」开关，
         // 而且一进面板就自动跑满 12 条线路、约 30MB 流量，拦不住）。结果仍然长在下面每条线路右侧。
         final OptionPanel.Group[] gCdnRef = new OptionPanel.Group[1];
@@ -88,6 +123,25 @@ final class SettingsPanels {
         gCdnRef[0] = gCdn;
         panel.addNote("右侧是模拟下载速度（每条线路下 3MB 片段算，最多等 6 秒）；"
                 + "看着快不等于一定能播，个别线路会 403。改完按确定，下次播放才生效。");
+
+        return new PanelSpec("CDN 线路", panel, new Runnable() {
+            @Override
+            public void run() {
+                int newCdn = gCdn.selected();
+                CdnSettings.save(newCdn);
+                if (newCdn != oldCdn) {
+                    // 切换 CDN 线路：清掉 CDN 优选结果与已解析的预取地址，下次取流重新探测
+                    BiliApi.clearCdnCaches();
+                    com.dsfish.bilitv.player.PlayerActivity.clearPrefetchCache();
+                }
+                Toast.makeText(activity, CdnSettings.summary(), Toast.LENGTH_SHORT).show();
+            }
+        });
+    }
+
+    /** 二级：连播与定时（自动播放 / 循环 / 相关推荐 / 睡眠定时） */
+    PanelSpec playFlow() {
+        final OptionPanel panel = new OptionPanel(activity);
         final OptionPanel.Group gAutoNext = panel.addGroup("播放列表自动播放",
                 PlaySettings.AUTO_NEXT_NAMES, PlaySettings.autoNextIndex());
         panel.addNote("播完会弹出「接下来播放」并倒计时，这段时间按返回键可取消；分P 视频按 P 顺序走。选择 0 秒时播完立即切换。");
@@ -111,35 +165,10 @@ final class SettingsPanels {
                 : (sleepLeft.isEmpty() ? "" : ("当前睡眠定时：" + sleepLeft + "。"));
         panel.addNote(sleepState
                 + "在此设置只保存档位，进入播放器后才开始倒计时并执行；到点自动保存进度退出播放（在播放器内改则立即计时）。");
-        // 免登录 1080P（照 PiliPlus 的 p1080 / try_look=1）：未登录默认关、可手动开；
-        // 已登录账号固定关闭、禁止开启（整组只留一行，避免误选）。
-        final boolean loggedIn = Sp.isLogin();
-        final OptionPanel.Group gP1080;
-        if (loggedIn) {
-            gP1080 = panel.addGroup("免登录查看1080P视频",
-                    new String[]{"关闭（已登录账号，禁止开启）"}, 0);
-        } else {
-            gP1080 = panel.addGroup("免登录查看1080P视频",
-                    new String[]{"开启", "关闭（默认）"},
-                    PlaySettings.p1080Pref() ? 0 : 1);
-        }
-        panel.addNote(loggedIn
-                ? "已登录账号：清晰度按账号权限来，此项固定关闭、不可开启。"
-                : "仅未登录时可选：开启后取流会附带 try_look=1 向 B 站申请 1080P 试看档，"
-                + "能否拿到 1080P 以服务端实际返回为准；默认关闭，下次播放生效。");
 
-        return new PanelSpec("播放", panel, new Runnable() {
+        return new PanelSpec("连播与定时", panel, new Runnable() {
             @Override
             public void run() {
-                boolean avc = gCodec.selected() == 1;
-                Sp.put("codec_pref", avc ? "7" : "12");
-                int newCdn = gCdn.selected();
-                CdnSettings.save(newCdn);
-                if (newCdn != oldCdn) {
-                    // 切换 CDN 线路：清掉 CDN 优选结果与已解析的预取地址，下次取流重新探测
-                    BiliApi.clearCdnCaches();
-                    com.dsfish.bilitv.player.PlayerActivity.clearPrefetchCache();
-                }
                 int autoNextSec = PlaySettings.AUTO_NEXT_SECONDS[gAutoNext.selected()];
                 PlaySettings.setAutoNextSec(autoNextSec);
                 PlaySettings.setPlayMode(gPlayMode.selected());
@@ -148,14 +177,10 @@ final class SettingsPanels {
                     SleepTimerSettings.scheduleOnPlayerEnter(
                             SleepTimerSettings.minutesAt(gSleep.selected()));
                 }
-                boolean p1080 = !Sp.isLogin() && gP1080.selected() == 0;
-                PlaySettings.setP1080(p1080);
                 Toast.makeText(activity,
-                        (avc ? "AVC 优先" : "HEVC 优先") + " · " + CdnSettings.summary()
-                                + " · 自动连播" + (autoNextSec < 0 ? "关" : "开（" + autoNextSec + "秒）")
+                        "自动连播" + (autoNextSec < 0 ? "关" : "开（" + autoNextSec + "秒）")
                                 + " · " + PlaySettings.playModeSummary()
-                                + (PlaySettings.autoRelated() ? " · 相关连播开" : "")
-                                + " · 免登录1080P" + (p1080 ? "开" : "关"),
+                                + (PlaySettings.autoRelated() ? " · 相关连播开" : ""),
                         Toast.LENGTH_SHORT).show();
             }
         });
@@ -201,7 +226,7 @@ final class SettingsPanels {
         });
         panel.addNote("同屏达到上限后，新弹幕直接丢弃，不会排队。视频/番剧用弹幕列表，直播用实时长连接。");
 
-        return new PanelSpec("弹幕", panel, new Runnable() {
+        return new PanelSpec("弹幕设置", panel, new Runnable() {
             @Override
             public void run() {
                 DmSettings.save(gDmOn.selected(), gDmSize.selected(),
@@ -211,48 +236,36 @@ final class SettingsPanels {
         });
     }
 
-    /** 二级：首页推荐源 */
-    PanelSpec recommend() {
+    /** 二级：推荐与界面（首页推荐源 + 收藏 Tab 显示 / 隐藏） */
+    PanelSpec recommendUi() {
         final OptionPanel panel = new OptionPanel(activity);
         final OptionPanel.Group gRcmd = panel.addGroup("首页推荐来源",
                 RecommendSettings.NAMES, RecommendSettings.index());
         panel.addNote("默认桌面端；App 端、Web 端走各自推荐接口。切换后自动刷新推荐。");
-
-        return new PanelSpec("首页推荐源", panel, new Runnable() {
-            @Override
-            public void run() {
-                boolean changed = gRcmd.selected() != RecommendSettings.index();
-                RecommendSettings.save(gRcmd.selected());
-                Toast.makeText(activity,
-                        RecommendSettings.summary(), Toast.LENGTH_SHORT).show();
-                if (changed) host.onRecommendSourceChanged();
-            }
-        });
-    }
-
-    /** 二级：界面（收藏 Tab 显示 / 隐藏） */
-    PanelSpec ui() {
-        final OptionPanel panel = new OptionPanel(activity);
         final OptionPanel.Group gFav = panel.addGroup("收藏 Tab",
                 new String[]{"显示（默认）", "隐藏（Tab 栏少一格）"},
                 Sp.getBool("fav_tab_hidden", false) ? 1 : 0);
         panel.addNote("隐藏只影响 Tab 栏这一格，收藏夹和收藏的视频不会动；嫌 Tab 太多可以关掉，"
                 + "随时能在设置里改回来。");
 
-        return new PanelSpec("界面", panel, new Runnable() {
+        return new PanelSpec("推荐与界面", panel, new Runnable() {
             @Override
             public void run() {
+                boolean recChanged = gRcmd.selected() != RecommendSettings.index();
+                RecommendSettings.save(gRcmd.selected());
                 boolean hidden = gFav.selected() == 1;
                 Sp.putBool("fav_tab_hidden", hidden);
+                if (recChanged) host.onRecommendSourceChanged();
                 host.onFavTabVisibilityChanged();
                 Toast.makeText(activity,
-                        hidden ? "已隐藏收藏 Tab" : "已显示收藏 Tab",
+                        RecommendSettings.summary() + " · "
+                                + (hidden ? "已隐藏收藏 Tab" : "已显示收藏 Tab"),
                         Toast.LENGTH_SHORT).show();
             }
         });
     }
 
-    /** 二级：缓存 / 诊断 / 关于 */
+    /** 二级：缓存与诊断 */
     PanelSpec cache() {
         final OptionPanel panel = new OptionPanel(activity);
         final OptionPanel.Group gCache = panel.addGroup("封面缓存",
@@ -268,7 +281,7 @@ final class SettingsPanels {
                 + (lastExport.isEmpty() ? "" : ("\n\n上次导出：" + lastExport + "\n（adb 执行 adb pull <上面路径> 即可取出）"))
                 + "\n\n小米盒子4 / Android TV 专用，仅供自用。");
 
-        return new PanelSpec("缓存 / 诊断", panel, new Runnable() {
+        return new PanelSpec("缓存与诊断", panel, new Runnable() {
             @Override
             public void run() {
                 if (gCache.selected() == 1) cleanCacheNow();

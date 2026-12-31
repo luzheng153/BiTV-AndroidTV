@@ -105,8 +105,8 @@ final class SettingsDialogController {
         // 先把「要落到哪一项」定下来 —— 弹窗 show 的瞬间框架会把焦点给第一行，
         // 那一行会把自己的下标写进 settingsMenuIndex，晚了就读不到原来那项了。
         final int wantIdx = settingsMenuIndex < 0 ? 0 : settingsMenuIndex;
-        final String[] items = {"播放（解码 / CDN / 连播 / 定时）", "杜比音效", "弹幕", "首页推荐源",
-                "界面（收藏 Tab 显示）", "缓存 / 诊断 / 关于"};
+        final String[] items = {"播放与解码", "CDN 线路", "连播与定时", "弹幕设置",
+                "杜比音效", "推荐与界面", "缓存与诊断"};
         final OptionPanel panel = new OptionPanel(activity);
         final TextView[] rows = new TextView[items.length];
         for (int i = 0; i < items.length; i++) {
@@ -116,11 +116,12 @@ final class SettingsDialogController {
                 public void onClick(View v) {
                     settingsMenuIndex = idx;
                     switch (idx) {
-                        case 0: showPanel(panels.play()); break;
-                        case 1: showPanel(panels.dolby()); break;
-                        case 2: showPanel(panels.danmaku()); break;
-                        case 3: showPanel(panels.recommend()); break;
-                        case 4: showPanel(panels.ui()); break;
+                        case 0: showPanel(panels.playQuality()); break;
+                        case 1: showPanel(panels.cdn()); break;
+                        case 2: showPanel(panels.playFlow()); break;
+                        case 3: showPanel(panels.danmaku()); break;
+                        case 4: showPanel(panels.dolby()); break;
+                        case 5: showPanel(panels.recommendUi()); break;
                         default: showPanel(panels.cache()); break;
                     }
                 }

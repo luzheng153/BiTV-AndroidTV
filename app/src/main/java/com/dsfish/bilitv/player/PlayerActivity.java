@@ -445,6 +445,7 @@ public class PlayerActivity extends AppCompatActivity {
     @Override
     protected void onDestroy() {
         session.destroyed = true;
+        settings.dismissDialogs();
         // 正常退出：撤掉「异常退出」标记（真崩了走不到这里，标记留给下次启动判断）
         Sp.putSyncAsync("playing", "");
         danmaku.releaseCache();
