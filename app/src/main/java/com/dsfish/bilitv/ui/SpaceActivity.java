@@ -141,6 +141,10 @@ public class SpaceActivity extends AppCompatActivity {
         tabVideos = findViewById(R.id.tab_videos);
         subMenuScroll = findViewById(R.id.submenu_scroll);
         subMenuContainer = findViewById(R.id.submenu_container);
+        // ScrollView / HorizontalScrollView 构造时会强制 setFocusable(true)，覆盖 XML 的 focusable=false。
+        // 不在这里关掉的话，顶部菜单按右键时焦点会落到横向滚动容器自身（无可见焦点框）导致焦点消失。
+        subMenuScroll.setFocusable(false);
+        subMenuScroll.setFocusableInTouchMode(false);
 
         if (!TextUtils.isEmpty(upName)) nameText.setText(upName);
 
@@ -346,6 +350,43 @@ public class SpaceActivity extends AppCompatActivity {
                 if (hasFocus) revealMenuItem(v);
             }
         });
+        bindMenuKeyNavigation(tabVideos);
+    }
+
+    /**
+     * 顶部菜单行内左右键手动移动焦点：合集标签数量多时容器很宽，
+     * Android 6 FocusFinder 计算距离会 int 溢出，父级 HorizontalScrollView 会把右键当成滚动整页，
+     * 焦点停在已滚出屏幕的标签上导致「焦点消失」。这里直接按标签顺序移动焦点。
+     */
+    private void bindMenuKeyNavigation(final View item) {
+        item.setOnKeyListener(new View.OnKeyListener() {
+            @Override
+            public boolean onKey(View v, int keyCode, KeyEvent event) {
+                if (keyCode != KeyEvent.KEYCODE_DPAD_LEFT
+                        && keyCode != KeyEvent.KEYCODE_DPAD_RIGHT) {
+                    return false;
+                }
+                if (event.getAction() == KeyEvent.ACTION_DOWN) {
+                    moveMenuFocus(v, keyCode == KeyEvent.KEYCODE_DPAD_RIGHT ? 1 : -1);
+                }
+                return true;
+            }
+        });
+    }
+
+    private void moveMenuFocus(View current, int delta) {
+        int index;
+        if (current == tabVideos) {
+            index = 0;
+        } else {
+            int i = collectionTabs.indexOf(current);
+            if (i < 0) return;
+            index = i + 1;
+        }
+        int target = index + delta;
+        if (target < 0 || target > collectionTabs.size()) return;
+        View next = target == 0 ? tabVideos : collectionTabs.get(target - 1);
+        if (next != null) next.requestFocus();
     }
 
     private void selectVideos() {
@@ -468,6 +509,7 @@ public class SpaceActivity extends AppCompatActivity {
                     selectCollection(c, true);
                 }
             });
+            bindMenuKeyNavigation(tv);
             subMenuContainer.addView(tv);
             collectionTabs.add(tv);
         }
@@ -480,8 +522,16 @@ public class SpaceActivity extends AppCompatActivity {
             @Override
             public void run() {
                 if (isFinishing() || isDestroyed()) return;
-                int x = Math.max(0, item.getLeft() - dp(48));
-                subMenuScroll.smoothScrollTo(x, 0);
+                int margin = dp(48);
+                int left = item.getLeft() - margin;
+                int right = item.getRight() + margin;
+                int viewLeft = subMenuScroll.getScrollX();
+                int viewRight = viewLeft + subMenuScroll.getWidth();
+                if (left < viewLeft) {
+                    subMenuScroll.smoothScrollTo(Math.max(0, left), 0);
+                } else if (right > viewRight) {
+                    subMenuScroll.smoothScrollTo(Math.max(0, right - subMenuScroll.getWidth()), 0);
+                }
             }
         });
     }

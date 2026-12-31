@@ -121,7 +121,8 @@
             android:text="返回" />
     </LinearLayout>
 
-    <!-- 顶部横向菜单：全部视频投稿 + 当前 UP 主的每个合集 / 系列，全部同级 -->
+    <!-- 顶部横向菜单：全部视频投稿 + 当前 UP 主的每个合集 / 系列，全部同级
+         注意：HorizontalScrollView 构造时会强制 focusable=true，需在 SpaceActivity 中再显式 setFocusable(false) -->
     <HorizontalScrollView
         android:id="@+id/submenu_scroll"
         android:layout_width="match_parent"
