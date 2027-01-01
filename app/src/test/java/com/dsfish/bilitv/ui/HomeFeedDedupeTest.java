@@ -87,4 +87,20 @@ public class HomeFeedDedupeTest {
         assertEquals("e:77", HomeFeedDedupe.key(pgc));
         assertEquals("", HomeFeedDedupe.key(null));
     }
+
+    @Test
+    public void unknownCardsWithoutStableKeyAreNotDedupedTogether() {
+        CardItem a = new CardItem();
+        a.title = "A";
+        CardItem b = new CardItem();
+        b.title = "B";
+        List<CardItem> incoming = Arrays.asList(a, b);
+
+        HomeFeedDedupe.Result r = HomeFeedDedupe.filter(
+                MainActivity.TAB_HISTORY, incoming, new ArrayList<CardItem>(), false);
+
+        assertEquals(2, r.items.size());
+        assertEquals("A", r.items.get(0).title);
+        assertEquals("B", r.items.get(1).title);
+    }
 }

@@ -64,8 +64,8 @@ public class DanmakuView extends View {
     private static final int CACHE_BYTES = 8 * 1024 * 1024;
     /** 单张贴图最大宽度，防止超长弹幕吃内存（超长滚动弹幕按原字号整条横穿屏幕，不改字号） */
     private static final int BMP_MAX_W = 4096;
-    /** 相同弹幕内容合并窗口（毫秒） */
-    private static final long MERGE_WINDOW_MS = 8000L;
+    /** 相同弹幕内容合并窗口（毫秒）；实际值由 Danmaku 统一定义，预处理在后台线程完成 */
+    private static final long MERGE_WINDOW_MS = Danmaku.MERGE_WINDOW_MS;
 
     private static class Active {
         Danmaku.Item item;
@@ -146,16 +146,22 @@ public class DanmakuView extends View {
             this.textSizePx = textSizePx;
         }
     }
-    /** 预渲染提前量 */
-    private static final long PREFETCH_AHEAD_MS = 3000L;
+    /** 预渲染提前量（从 3 秒提高到 5 秒，给单线程预渲染留更多余量） */
+    private static final long PREFETCH_AHEAD_MS = 5000L;
     /** 单帧最多提交几条预渲染，防止刷爆线程池 */
     private static final int PREFETCH_MAX = 16;
+    /** 预渲染排队上限，防止密集弹幕瞬间把单线程队列和无界内存塞满 */
+    private static final int PREFETCH_QUEUE_MAX = 64;
 
     private int rowCount = 1;
     private float rowHeight = 60f;
     private float rowTop = 0f;
     private float speed = 0.25f;
     private long[] rowFreeAt = new long[1];
+
+    /** 上屏时贴图缓存命中/未命中计数（仅 UI 线程读写，用于验证预渲染是否跟得上） */
+    private int spawnCacheHits = 0;
+    private int spawnCacheMisses = 0;
 
     public DanmakuView(Context context) {
         super(context);
@@ -217,29 +223,48 @@ public class DanmakuView extends View {
         return enabled;
     }
 
-    /** 载入弹幕（按时间升序）；窗口内同文弹幕合并成一条，避免重复句占满同屏名额（不再拼接 ×N 后缀） */
+    /** 载入弹幕（兼容入口）：在调用线程做同文合并，供旧调用方/测试使用；播放器主流程用 setPreparedData */
     public void setData(List<Danmaku.Item> items) {
+        setPreparedData(items == null ? null : Danmaku.mergeDuplicates(items, MERGE_WINDOW_MS));
+    }
+
+    /**
+     * 载入后台已经预处理（去重/合并/排序）好的弹幕列表。
+     * 播放器主流程在 Async.Task 中完成 Danmaku.prepareForDisplay 后调用本方法，UI 线程只做列表替换。
+     */
+    public void setPreparedData(List<Danmaku.Item> items) {
         clearActive();
         all.clear();
-        if (items != null) all.addAll(Danmaku.mergeDuplicates(items, MERGE_WINDOW_MS));
+        if (items != null) all.addAll(items);
         nextIndex = 0;
         lastPos = -1;
         invalidate();
     }
 
     /**
-     * 增量追加一个已加载的分段弹幕（分段懒加载用）。
+     * 增量追加一个后台已预处理好的分段弹幕（分段懒加载用）。
+     * - 顺序到达（新段首条时间 > 当前列表最后一条）：直接 addAll，避免在 UI 线程全量复制/归并；
+     * - 乱序/边界重叠：回退到 mergeSortedItems 做一次合并，保证时间轴有序且同时间重复项被去重。
      * 不打断当前正在上屏的弹幕、不清缓存，只重排列表并把 nextIndex 游标校正到 lastPos 之后。
      */
-    public void appendSegmentData(List<Danmaku.Item> segmentItems) {
+    public void appendPreparedSegmentData(List<Danmaku.Item> segmentItems) {
         if (segmentItems == null || segmentItems.isEmpty()) return;
-        List<Danmaku.Item> baseSnapshot = new ArrayList<>(all);
-        List<Danmaku.Item> merged = Danmaku.mergeDuplicates(segmentItems, MERGE_WINDOW_MS);
-        List<Danmaku.Item> combined = Danmaku.mergeSortedItems(baseSnapshot, merged);
-        all.clear();
-        all.addAll(combined);
+        if (all.isEmpty() || segmentItems.get(0).timeMs > all.get(all.size() - 1).timeMs) {
+            all.addAll(segmentItems);
+        } else {
+            List<Danmaku.Item> baseSnapshot = new ArrayList<>(all);
+            List<Danmaku.Item> combined = Danmaku.mergeSortedItems(baseSnapshot, segmentItems);
+            all.clear();
+            all.addAll(combined);
+        }
         // 已播放过的（timeMs <= lastPos）直接跳过，避免增量插入后从当前进度批量补出过期弹幕
         nextIndex = lastPos >= 0 ? lowerBound(lastPos + 1L) : 0;
+    }
+
+    /** 兼容入口：在调用线程做同文合并后追加；播放器主流程用 appendPreparedSegmentData */
+    public void appendSegmentData(List<Danmaku.Item> segmentItems) {
+        if (segmentItems == null || segmentItems.isEmpty()) return;
+        appendPreparedSegmentData(Danmaku.mergeDuplicates(segmentItems, MERGE_WINDOW_MS));
     }
 
     /** 批量追加直播弹幕（主线程合批调用，减少频繁列表边界检查） */
@@ -332,9 +357,10 @@ public class DanmakuView extends View {
                 changed = true;
             }
         }
-        // 暂停且画面无变化时不必重绘
-        if (moved || changed) invalidateDanmaku();
-        prefetch(pos);
+        // 暂停且画面无变化时不必重绘；没有弹幕上屏时，进度变化也不需要每帧重绘
+        if (changed || (moved && !active.isEmpty())) invalidateDanmaku();
+        // 暂停时不必每帧重复扫描未来 5 秒的弹幕做预渲染；恢复播放/seek/新数据到达时再预取
+        if (changed || moved) prefetch(pos);
     }
 
     /** 提前把接下来要上屏的弹幕渲染好，上屏时直接命中缓存，不卡 UI 线程（在 UI 线程调用） */
@@ -343,6 +369,7 @@ public class DanmakuView extends View {
         final int epoch = cacheEpoch;
         int done = 0;
         for (int i = nextIndex; i < all.size() && done < PREFETCH_MAX; i++) {
+            if (queued.size() >= PREFETCH_QUEUE_MAX) break;
             Danmaku.Item it = all.get(i);
             if (it.timeMs > pos + PREFETCH_AHEAD_MS) break;
             if (it.text == null || it.text.isEmpty()) continue;
@@ -396,8 +423,22 @@ public class DanmakuView extends View {
     private boolean spawn(Danmaku.Item it, long pos) {
         int row = pickRow(pos, it.mode == 4);
         if (row < 0) return false;            // 没有空行，丢弃
+        String text = displayText(it);
         RenderSpec spec = new RenderSpec(getWidth(), textSizePx);
-        RefBmp rb = rasterize(displayText(it), it.color, spec, cacheEpoch);
+        // 只做计数，不改变渲染路径；缓存未命中会立即在下面的 rasterize() 里同步补画
+        boolean cacheHit = inCacheFresh(keyOf(text, it.color, spec));
+        if (cacheHit) {
+            spawnCacheHits++;
+        } else {
+            spawnCacheMisses++;
+        }
+        int totalSpawn = spawnCacheHits + spawnCacheMisses;
+        if (totalSpawn % 500 == 0) {
+            // 每 500 条上屏打一条警告级日志：Release 也会输出，便于真机确认预渲染命中率
+            com.dsfish.bilitv.AppLog.w("BiliTV", "danmaku UI cache hit=" + spawnCacheHits
+                    + " miss=" + spawnCacheMisses);
+        }
+        RefBmp rb = rasterize(text, it.color, spec, cacheEpoch);
         if (rb == null) return false;
         Bitmap bmp = rb.bmp;
 

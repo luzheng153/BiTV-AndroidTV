@@ -190,8 +190,7 @@ public class SeasonActivity extends AppCompatActivity {
                     c.author = "";
                     items.add(c);
                 }
-                adapter.clear();
-                adapter.addAll(items);
+                adapter.replaceIncremental(items);
                 hideEmpty();
                 focusFirstItem();
             }

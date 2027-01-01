@@ -189,7 +189,8 @@ final class PlayerOverlayController {
                 long actualPos, boolean keySeekActive, long keySeekPreviewPos,
                 boolean touchSeeking, long touchSeekMs) {
         long displayPos = keySeekActive ? keySeekPreviewPos : actualPos;
-        updateBottomProgress(player, live, touchSeeking, totalDurationMs, displayPos);
+        updateBottomProgress(player, live, prepared, keySeekActive || touchSeeking,
+                touchSeeking, totalDurationMs, displayPos);
         updateTimeText(player, live, prepared, totalDurationMs, keySeekActive,
                 keySeekPreviewPos, touchSeeking, touchSeekMs, displayPos);
         updateClock(player, prepared);
@@ -293,29 +294,51 @@ final class PlayerOverlayController {
         }
     }
 
-    /** 底部细进度条：直播不显示。 */
-    private void updateBottomProgress(Player player, boolean live, boolean touchSeeking,
+    /** 底部细进度条：正常播放时隐藏，暂停、拖动 / 快进快退时显示；直播始终隐藏。 */
+    private void updateBottomProgress(Player player, boolean live, boolean prepared,
+                                       boolean seekActive, boolean touchSeeking,
                                        long totalDurationMs, long pos) {
         if (bottomBar == null) return;
-        // 手指/鼠标正在拖这条进度条：位置由 updateTouchSeek 给，别被播放进度每帧拽回去
+        // 手指/鼠标正在拖这条进度条：位置由 updateTouchSeekUi 给，别被播放进度每帧拽回去
         if (touchSeeking) return;
         if (live) {
-            if (bottomBar.getVisibility() != View.GONE) bottomBar.setVisibility(View.GONE);
+            setBottomBarVisible(false);
             return;
         }
+        long dur = totalDurationMs > 0 ? totalDurationMs
+                : (player == null ? 0 : player.getDuration());
+        if (dur <= 0 || !prepared || player == null) {
+            setBottomBarVisible(false);
+            return;
+        }
+        boolean ended = player.getPlaybackState() == Player.STATE_ENDED;
+        boolean paused = !player.getPlayWhenReady();
+        boolean recentSeek = SystemClock.elapsedRealtime() < timeShowUntil;
+        boolean show = shouldShowBottomProgress(live, prepared, ended, paused, seekActive, recentSeek);
+        if (!show) {
+            setBottomBarVisible(false);
+            return;
+        }
+        setBottomBarVisible(true);
         // 播完了直接走满：接口给的时长和实际时长有几百毫秒差，按比例算会停在 99%
-        if (player != null && player.getPlaybackState() == Player.STATE_ENDED) {
-            if (bottomBar.getVisibility() != View.VISIBLE) bottomBar.setVisibility(View.VISIBLE);
+        if (ended) {
             bottomBar.setRatio(1f);
             return;
         }
-        long dur = totalDurationMs > 0 ? totalDurationMs : player.getDuration();
-        if (dur <= 0) {
-            if (bottomBar.getVisibility() != View.GONE) bottomBar.setVisibility(View.GONE);
-            return;
-        }
-        if (bottomBar.getVisibility() != View.VISIBLE) bottomBar.setVisibility(View.VISIBLE);
         bottomBar.setRatio(dur <= 0 ? 0f : (float) pos / (float) dur);
+    }
+
+    /** 进度条显示规则（纯逻辑便于单测）：直播隐藏；暂停、快进快退 / 拖动及 seek 后 3 秒反馈显示。 */
+    static boolean shouldShowBottomProgress(boolean live, boolean prepared, boolean ended,
+                                            boolean paused, boolean seekActive, boolean recentSeek) {
+        if (live || !prepared) return false;
+        return ended || paused || seekActive || recentSeek;
+    }
+
+    private void setBottomBarVisible(boolean visible) {
+        if (bottomBar == null) return;
+        int want = visible ? View.VISIBLE : View.GONE;
+        if (bottomBar.getVisibility() != want) bottomBar.setVisibility(want);
     }
 
     /**

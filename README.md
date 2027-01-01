@@ -2,9 +2,28 @@
 
 小米盒子4（Android 6.0.1 / Amlogic S905L）专用的 B 站第三方客户端，为**遥控器**设计，纯 Java 实现、无广告、无原生库。
 
-**当前版本：v4.8.3**（`versionCode 94`，`minSdk 23` / `targetSdk 28`）
+**当前版本：v4.8.8**（`versionCode 99`，`minSdk 23` / `targetSdk 28`）
 
 版本号规则：通常每次修改 `versionName` 小数位 **+0.01、逢 10 进位**（`4.3.9 → 4.4.0`），也可按指定里程碑直接命名（如 `v4.6` / `v4.7` / `v4.8`）；`versionCode` 每次同步单调 `+1` 以保证 `adb install -r` 覆盖安装。
+
+v4.8.8 重点：
+- 播放器底部进度条默认在正常播放时隐藏，暂停、遥控器快进快退 / 触摸拖动以及 seek 后 3 秒反馈时显示；直播保持隐藏，播放结束后仍显示满条。
+- 底部进度条高度由 1.8dp 调整为 3dp；新增进度条显示规则单测。
+
+v4.8.7 重点：
+- 修复列表局部刷新跨日期后相对时间文案不更新：`CardItem` 记录上次绑定的相对时间尾文案，刷新时与新计算的 `feedTail` 比较，时间戳未变但「今天 / 昨天 / 3天前」已变化时触发文字 payload 刷新。
+- `CardListDiff` 新增可单测的 `apply`（数据变更 + range 通知序列），补充 adapter 层序列、跨日相对时间与同对象缓存恢复用例；`HomeFeedDedupe.key` 统一复用 `CardListDiff.stableKey`，无稳定 key 的条目不再按 `e:0` 误合并。
+- 同步更新 README 中的测试数量、安装示例命令、mapping 文件名与 `PlayerActivity` 行数。
+
+v4.8.6 重点：
+- 列表增量刷新：`CardAdapter` 实现带 payload 的局部绑定，封面未变时只刷新标题 / 作者 / 时长 / 角标 / 副标题文字，不再重复加载封面；新增 `replaceIncremental` 按稳定 key 前缀做增量替换，尾部多出 / 减少走 `notifyItemRangeInserted` / `notifyItemRangeRemoved`，文字变化走 payload，仅顺序错位时回退整表替换。
+- 首页后台缓存刷新、内存缓存恢复、收藏夹与番剧列表重建改用增量替换；分页追加继续只通知新增区间，已显示卡片不重绑。
+
+v4.8.5 重点：
+- 播放器缓冲参数按点播 / 直播分别调优，并集中到 `PlaybackBufferConfig`：点播首次起播缓冲等待 2.5 秒 → 1.5 秒、最大缓冲 35 秒 → 45 秒、重缓冲后等待 6 秒 → 8 秒，沿用 24MB 字节封顶抗电视 Wi-Fi 抖动；直播最大缓冲 32 秒 → 16 秒、字节上限 24MB → 12MB、首次起播等待 1.5 秒 → 1.2 秒，保留 8 秒底量与 3 秒重缓冲等待，减少卡顿恢复后旧流积压与内存占用；关闭回看缓冲，新增缓冲配置约束单测。
+
+v4.8.4 重点：
+- P1 Java 侧性能优化：直播弹幕帧解析移到独立解码线程（有界队列 + 队列满丢旧帧，不阻塞 WebSocket 收包），压缩包解析复用 Inflater 并直接从原数组切片解压减少复制，直播弹幕预留 350ms 预渲染提前量让后台贴图缓存命中；首页推荐发布时间补查改为 8 线程整页并发 + 30 分钟缓存 + 2.5 秒等待上限；DASH 视频轨与音频轨 CDN 候选合并并发探测，已知 cid 的视频起播时 videoInfo 与 playurl 并行、番剧取流与整季详情并行，MP4 兜底也改用并发测速选路。
 
 v4.8.3 重点：
 - 修复 UP 主空间顶部横向菜单按右键焦点消失：当合集标签较多时横向容器宽度很大，Android 6 的 FocusFinder 距离计算会发生 `int` 溢出，导致按右键被滚动容器当成整页滚动、焦点留在滚出屏幕的标签上；现改为顶部菜单标签按顺序手动处理左右键移动焦点，焦点始终可见，且仅在标签超出可视区域时才滚动菜单。
@@ -197,7 +216,7 @@ v4.3.2 重点：新增循环播放模式（顺序连播 / 单集循环 / 列表�
 2. 用 U 盘拷到盒子安装，或通过 ADB 安装：
 
 ```bash
-adb install -r BiTV-v4.6.apk
+adb install -r BiTV-v4.8.8.apk
 ```
 
 覆盖安装（`-r`）会保留登录态、设置、历史记录与收藏；包名固定为 `com.dsfish.bilitv`。
@@ -211,12 +230,12 @@ adb install -r BiTV-v4.6.apk
 在工程根目录执行：
 
 ```bash
-gradle --no-daemon --max-workers=2 testDebugUnitTest assembleRelease
+gradle --no-daemon --max-workers=2 testDebugUnitTest lintRelease assembleRelease
 ```
 
-- 单元测试：48 个测试类、203 个 `@Test` 用例。
+- 单元测试：55 个测试类、232 个 `@Test` 用例。
 - Release APK 输出：`app/build/outputs/apk/release/app-release.apk`。
-- Release 已开启 R8 混淆与资源压缩，APK 约 2.8 MB；构建后自动导出 `mapping/BiTV-v4.6-mapping.txt` 用于还原崩溃堆栈。
+- Release 已开启 R8 混淆与资源压缩，APK 约 2.8 MB；构建后自动导出 `mapping/BiTV-v4.8.8-mapping.txt` 用于还原崩溃堆栈。
 - Lint 配置：已单独屏蔽 `ExpiredTargetSdkVersion`（保留 `targetSdk 28` 以兼容 Android 6 盒子），同时开启 `abortOnError true` 与 `checkReleaseBuilds true`，其余 Fatal 级问题（如 `NewApi`）会阻断 Release 构建。
 - 默认解码 AVC，可用 `-Pcodec=hevc` 构建默认 HEVC 版本。
 
@@ -228,7 +247,7 @@ gradle --no-daemon --max-workers=2 testDebugUnitTest assembleRelease
 app/src/main/java/com/dsfish/bilitv/
 ├── api/       # BiliApi 门面与 AccountApi / VideoApi / PgcApi / LiveApi / BrowseApi 等
 │              # WBI 与 App 签名、统一 HTTP、弹幕、直播分区规则与取流解析
-├── player/    # PlayerActivity（页面入口，约 605 行）与 53 个职责类：
+├── player/    # PlayerActivity（页面入口，478 行）与 53 个职责类：
 │              # 播放引擎、取流解析、预取、错误恢复、直播恢复、弹幕、字幕、设置面板等
 ├── ui/        # MainActivity（约 642 行）、首页信息流与焦点路由、各 Tab 控制器、
 │              # 搜索、番剧 / 影视详情、UP 主空间、收藏、登录与设置面板
@@ -236,7 +255,7 @@ app/src/main/java/com/dsfish/bilitv/
 └── BiliApplication.java / AppLog.java
 
 app/src/main/res/     # 布局、样式、矢量图标与位图资源
-app/src/test/         # 47 个纯 JVM 测试类（202 个用例）
+app/src/test/         # 55 个纯 JVM 测试类（232 个用例）
 app/build.gradle      # 版本号与依赖
 ```
 

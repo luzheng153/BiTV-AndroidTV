@@ -37,6 +37,16 @@ public class LiveBatchDrainTest {
     }
 
     @Test
+    public void liveDisplayTimeAddsPrefetchLeadAndClampsClock() {
+        assertEquals(PlayerDanmakuController.LIVE_RENDER_LEAD_MS,
+                PlayerDanmakuController.liveDisplayTime(1000L, 1000L));
+        assertEquals(PlayerDanmakuController.LIVE_RENDER_LEAD_MS + 1200L,
+                PlayerDanmakuController.liveDisplayTime(5000L, 3800L));
+        assertEquals(PlayerDanmakuController.LIVE_RENDER_LEAD_MS,
+                PlayerDanmakuController.liveDisplayTime(900L, 1000L));
+    }
+
+    @Test
     public void boundedOfferDropsOverflowWithoutBlockingAndDrainHandlesNull() {
         ArrayBlockingQueue<Integer> queue = new ArrayBlockingQueue<>(300);
         int accepted = 0;

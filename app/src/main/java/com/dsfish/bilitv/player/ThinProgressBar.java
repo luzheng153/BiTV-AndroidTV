@@ -38,7 +38,7 @@ public class ThinProgressBar extends View {
         setClickable(false);
         setFocusable(false);
         paint.setStyle(Paint.Style.FILL);
-        // 只有 1.8dp 高，开抗锯齿才不会有断线感
+        // 只有 3dp 高，开抗锯齿才不会有断线感
         paint.setAntiAlias(true);
         paint.setDither(true);
     }

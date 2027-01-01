@@ -29,22 +29,7 @@ import com.google.android.exoplayer2.ui.PlayerView;
 final class PlayerPlaybackBridge implements PlayerPlaybackEngine.Host,
         PlayerPlaybackMonitor.Host {
 
-    // 点播缓冲（1080P60 约 5~6 Mbps）：30 秒起播底量、60 秒上限（约 40~45MB），
-    // 比原来的 20/50 更能扛电视 Wi-Fi 抖动，又不会在 2GB 盒子上把内存吃满。
-    private static final int VOD_MIN_BUFFER_MS = 20_000;
-    private static final int VOD_MAX_BUFFER_MS = 35_000;
-    private static final int VOD_BUFFER_FOR_PLAYBACK_MS = 2_500;
-    private static final int VOD_BUFFER_AFTER_REBUFFER_MS = 6_000;
-    // 直播是无限流：底量提到 8 秒抗抖动，上限 32 秒防止越缓冲越落后于实时。
-    private static final int LIVE_MIN_BUFFER_MS = 8_000;
-    private static final int LIVE_MAX_BUFFER_MS = 32_000;
-    private static final int LIVE_BUFFER_FOR_PLAYBACK_MS = 1_500;
-    private static final int LIVE_BUFFER_AFTER_REBUFFER_MS = 3_000;
-    // 显式缓冲字节封顶：小米盒子 4 实测 heapgrowthlimit 只有 128MB，DefaultAllocator 分配的是 Java byte[]，
-    // 堆转储实测 40MB 上限时 Allocation 会常驻 41MB。24MB 对应约 25 秒常见码率，配合 20s/35s 时间阈值更贴合小堆。
-    private static final int VOD_TARGET_BUFFER_BYTES = 24 * 1024 * 1024;
-    private static final int LIVE_TARGET_BUFFER_BYTES = 24 * 1024 * 1024;
-
+    // 点播 / 直播的缓冲参数统一收在 PlaybackBufferConfig（含时间阈值与字节上限），这里只负责按场景构造。
     private final PlayerActivity activity;
     private final PlayerSession session;
 
@@ -286,16 +271,13 @@ final class PlayerPlaybackBridge implements PlayerPlaybackEngine.Host,
 
     /** 按直播 / 点播分别构造 ExoPlayer 缓冲策略，统一在这里调整。 */
     private static LoadControl createLoadControl(boolean live) {
+        PlaybackBufferConfig.Values cfg = PlaybackBufferConfig.of(live);
         DefaultLoadControl.Builder b = new DefaultLoadControl.Builder();
-        if (live) {
-            b.setBufferDurationsMs(LIVE_MIN_BUFFER_MS, LIVE_MAX_BUFFER_MS,
-                    LIVE_BUFFER_FOR_PLAYBACK_MS, LIVE_BUFFER_AFTER_REBUFFER_MS);
-        } else {
-            b.setBufferDurationsMs(VOD_MIN_BUFFER_MS, VOD_MAX_BUFFER_MS,
-                    VOD_BUFFER_FOR_PLAYBACK_MS, VOD_BUFFER_AFTER_REBUFFER_MS);
-        }
-        b.setTargetBufferBytes(live ? LIVE_TARGET_BUFFER_BYTES : VOD_TARGET_BUFFER_BYTES);
+        b.setBufferDurationsMs(cfg.minBufferMs, cfg.maxBufferMs,
+                cfg.bufferForPlaybackMs, cfg.bufferAfterRebufferMs);
+        b.setTargetBufferBytes(cfg.targetBufferBytes);
         b.setPrioritizeTimeOverSizeThresholds(false);
+        b.setBackBuffer(0, false);
         return b.build();
     }
 

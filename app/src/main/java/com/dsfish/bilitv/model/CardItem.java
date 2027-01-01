@@ -58,6 +58,9 @@ public class CardItem {
     /** 视频上传 / 发布时间（unix 秒，>0 时卡片副标题与播放量同时显示） */
     public long pubAt;
 
+    /** 仅适配器内部缓存：上次绑定到界面时副标题尾部的相对时间文案（如「今天 20:15」），用于跨日期检测 */
+    public String renderedTail;
+
     /** 动态专属：纯文字内容、是否已关注等 */
     public String text;
     public long dynId;

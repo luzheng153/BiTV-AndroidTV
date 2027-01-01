@@ -43,6 +43,11 @@ final class PlayerDanmakuController {
     private static final int LIVE_QUEUE_CAPACITY = 300;
     /** 每帧最多消费的直播弹幕条数 */
     private static final int LIVE_BATCH_PER_FRAME = 60;
+    /**
+     * 直播弹幕入队后预留的预渲染提前量：给后台贴图线程留出栅格化时间，
+     * 到点上屏时直接命中 LRU，避免直播高峰每条弹幕都在 UI 线程同步光栅化。
+     */
+    static final long LIVE_RENDER_LEAD_MS = 350L;
     /** 分段模式普通进度推进时的段检查间隔（seek 跳变时立即检查，不受此限） */
     private static final long SEG_CHECK_INTERVAL_MS = 1500L;
     /** 预取链最多连续跨过多少个空段继续预取（防止片尾超长真空一路请求到结束，又不在常规空段处断链） */
@@ -174,6 +179,11 @@ final class PlayerDanmakuController {
         return out.size();
     }
 
+    /** 直播弹幕上屏时间 = 收到时刻 + 预渲染提前量（纯函数，便于单测）。 */
+    static long liveDisplayTime(long nowElapsedMs, long clockStartMs) {
+        return Math.max(0L, nowElapsedMs - clockStartMs) + LIVE_RENDER_LEAD_MS;
+    }
+
     void resetVideoState() {
         cancelSegmentJobs();
         liveQueue.clear();
@@ -226,7 +236,7 @@ final class PlayerDanmakuController {
         Async.Job job = Async.go(activity, new Async.Task<List<Danmaku.Item>>() {
             @Override
             public List<Danmaku.Item> run() throws Exception {
-                return Danmaku.segment(oid, segIdx);
+                return Danmaku.prepareForDisplay(Danmaku.segment(oid, segIdx));
             }
         }, new Async.Callback<List<Danmaku.Item>>() {
             @Override
@@ -239,12 +249,12 @@ final class PlayerDanmakuController {
                 if (segIdx == 1) {
                     segMode = true;
                     dmLoaded = true;
-                    view.setData(items);
+                    view.setPreparedData(items);
                     // 下一帧 tick 会按真实进度驱动 view.update(pos)，这里不强行 update(0)
                     // 第 1 段即使为空（片头真空段）也继续预取第 2 段，不再直接断链
                     maybePrefetchNext(oid, 1);
                 } else if (segMode) {
-                    view.appendSegmentData(items);
+                    view.appendPreparedSegmentData(items);
                     // 只有空段结果才继续往后接力预取（非空段交给 update 按当前播放位置预取下一段，避免一路全片预取）
                     if (items == null || items.isEmpty()) {
                         maybePrefetchNext(oid, segIdx);
@@ -284,7 +294,7 @@ final class PlayerDanmakuController {
         dmFallbackJob = Async.go(activity, new Async.Task<List<Danmaku.Item>>() {
             @Override
             public List<Danmaku.Item> run() throws Exception {
-                return Danmaku.list(oid);
+                return Danmaku.prepareForDisplay(Danmaku.list(oid));
             }
         }, new Async.Callback<List<Danmaku.Item>>() {
             @Override
@@ -292,7 +302,7 @@ final class PlayerDanmakuController {
                 if (host.isDestroyed() || oid != dmOid || view == null || host.isLive()) return;
                 dmLoaded = true;
                 segMode = false;
-                view.setData(items);
+                view.setPreparedData(items);
                 com.dsfish.bilitv.AppLog.i("BiliTV", "danmaku legacy fallback oid=" + oid
                         + " total=" + items.size() + " " + DmSettings.summary());
             }
@@ -323,7 +333,8 @@ final class PlayerDanmakuController {
                 // 命中屏蔽词的直播弹幕直接丢弃，不入队也不占内存
                 if (DanmakuBlockSettings.isBlocked(text)) return;
                 Danmaku.Item it = new Danmaku.Item();
-                it.timeMs = android.os.SystemClock.elapsedRealtime() - liveClockStart;
+                // 延迟 350ms 上屏：先进入 DanmakuView 的未来时间窗，由后台预渲染线程缓存贴图
+                it.timeMs = liveDisplayTime(android.os.SystemClock.elapsedRealtime(), liveClockStart);
                 it.mode = mode;
                 it.color = color;
                 it.text = text;

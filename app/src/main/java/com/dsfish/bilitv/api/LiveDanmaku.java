@@ -4,6 +4,8 @@ import com.dsfish.bilitv.util.Sp;
 
 import org.json.JSONObject;
 
+import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ThreadFactory;
@@ -35,6 +37,7 @@ public class LiveDanmaku {
     private volatile int session = 0;
     private volatile WebSocket ws;
     private volatile ScheduledExecutorService heart;
+    private volatile DecoderWorker decoder;
     private volatile boolean closed = false;
     private volatile long roomId;
     private volatile Listener listener;
@@ -46,7 +49,86 @@ public class LiveDanmaku {
     /** 已收到的 WebSocket 帧数 */
     private int frames = 0;
     private int cmds = 0;
+    private final AtomicInteger droppedFrames = new AtomicInteger();
     private static final int MAX_RETRY = 3;
+    /** WebSocket 帧解码队列上限：网络读线程只入队，zlib/JSON 解析放到独立解码线程，避免阻塞收包 */
+    private static final int DECODE_QUEUE_CAPACITY = 32;
+
+    /**
+     * 单连接解码线程：OkHttp WebSocket 读线程只负责把原始帧丢进有界队列，
+     * 解压 / JSON / 弹幕解析全部在这个线程完成；队列满时丢弃最旧的帧，保证收包不被解析拖住。
+     */
+    private final class DecoderWorker implements Runnable {
+        private final int gen;
+        private final BlockingQueue<byte[]> queue = new ArrayBlockingQueue<>(DECODE_QUEUE_CAPACITY);
+        private final Thread thread;
+        private volatile boolean accepting = true;
+        private volatile boolean drainOnExit = false;
+
+        DecoderWorker(int gen) {
+            this.gen = gen;
+            this.thread = new Thread(this, "live-dm-decode-" + gen);
+            this.thread.setDaemon(true);
+        }
+
+        void start() {
+            thread.start();
+        }
+
+        void offer(byte[] raw) {
+            if (raw == null || !accepting) return;
+            if (queue.offer(raw)) return;
+            // 队列满：优先丢最旧的帧，给新帧腾位置；不阻塞网络读线程，也不无限堆积内存
+            if (queue.poll() != null) {
+                int dropped = droppedFrames.incrementAndGet();
+                if (dropped == 1 || dropped % 50 == 0) {
+                    com.dsfish.bilitv.AppLog.w("BiliTV", "live danmaku decode backlog, dropped=" + dropped);
+                }
+            }
+            queue.offer(raw);
+        }
+
+        /** 连接断开时让队列里剩余帧解完再退出（不丢已收完的数据） */
+        void closeAfterDrain() {
+            accepting = false;
+            drainOnExit = true;
+        }
+
+        /** 停止会话 / 换连接时立即放弃未处理帧 */
+        void stopNow() {
+            accepting = false;
+            drainOnExit = false;
+            queue.clear();
+            thread.interrupt();
+        }
+
+        @Override
+        public void run() {
+            while (true) {
+                if (!accepting && queue.isEmpty()) break;
+                byte[] raw;
+                try {
+                    raw = queue.poll(200, TimeUnit.MILLISECONDS);
+                } catch (InterruptedException e) {
+                    if (!accepting && !drainOnExit) break;
+                    continue;
+                }
+                if (raw == null) {
+                    if (!accepting && (!drainOnExit || queue.isEmpty())) break;
+                    continue;
+                }
+                if (!isOpen(gen)) {
+                    queue.clear();
+                    break;
+                }
+                try {
+                    LiveDanmakuCodec.handle(raw, codecListener);
+                } catch (Exception e) {
+                    com.dsfish.bilitv.AppLog.w("BiliTV", "live danmaku parse error " + e);
+                }
+            }
+        }
+    }
 
     private final LiveDanmakuCodec.Listener codecListener = new LiveDanmakuCodec.Listener() {
         @Override
@@ -133,17 +215,21 @@ public class LiveDanmaku {
         }
     }
 
-    /** 关掉当前 WebSocket 和心跳，不影响 session / closed（connect 内部换连接时用） */
+    /** 关掉当前 WebSocket、解码线程和心跳，不影响 session / closed（connect 内部换连接时用） */
     private void closeSocketAndHeart() {
         WebSocket oldWs;
         ScheduledExecutorService oldHeart;
+        DecoderWorker oldDecoder;
         synchronized (connLock) {
             oldWs = ws;
             ws = null;
             oldHeart = heart;
             heart = null;
+            oldDecoder = decoder;
+            decoder = null;
         }
         if (oldHeart != null) oldHeart.shutdownNow();
+        if (oldDecoder != null) oldDecoder.stopNow();
         if (oldWs != null) {
             try {
                 oldWs.close(1000, "bye");
@@ -215,7 +301,8 @@ public class LiveDanmaku {
 
         final String authToken = token;
         final long rid = roomId;
-        WebSocketListener l = new WebSocketListener() {
+        final DecoderWorker worker = new DecoderWorker(gen);
+        final WebSocketListener l = new WebSocketListener() {
             @Override
             public void onOpen(WebSocket webSocket, Response response) {
                 if (!isCurrent(webSocket, gen)) {
@@ -247,15 +334,16 @@ public class LiveDanmaku {
             @Override
             public void onMessage(WebSocket webSocket, ByteString bytes) {
                 if (!isCurrent(webSocket, gen)) return;
+                retries = 0;    // 收到服务器帧说明连接可用；否则整场直播累计断 3 次就再也不重连
+                frames++;
                 try {
-                    retries = 0;    // 收到服务器帧说明连接可用；否则整场直播累计断 3 次就再也不重连
                     byte[] raw = bytes.toByteArray();
-                    frames++;
                     if (frames <= 3 || frames % 200 == 0) {
                         com.dsfish.bilitv.AppLog.i("BiliTV", "live danmaku frame #" + frames
                                 + " len=" + raw.length + " head=" + LiveDanmakuCodec.hex(raw, 16));
                     }
-                    LiveDanmakuCodec.handle(raw, codecListener);
+                    // 不在 OkHttp 读线程上解压/解析 JSON：只入有界队列，交给独立解码线程消费
+                    worker.offer(raw);
                 } catch (Exception e) {
                     com.dsfish.bilitv.AppLog.w("BiliTV", "live danmaku parse error " + e);
                 }
@@ -278,6 +366,7 @@ public class LiveDanmaku {
             public void onClosed(WebSocket webSocket, int code, String reason) {
                 if (!isCurrent(webSocket, gen)) return;
                 stopHeartbeat();
+                worker.closeAfterDrain();
                 scheduleReconnect(gen);
             }
 
@@ -288,6 +377,7 @@ public class LiveDanmaku {
                 Listener l = listener;
                 if (l != null) l.onState("failure: " + t);
                 stopHeartbeat();
+                worker.closeAfterDrain();
                 scheduleReconnect(gen);
             }
         };
@@ -295,7 +385,15 @@ public class LiveDanmaku {
         synchronized (connLock) {
             if (!isOpenLocked(gen)) return;
             reconnectScheduled = false;
-            ws = client.newWebSocket(req, l);
+            worker.start();
+            decoder = worker;
+            try {
+                ws = client.newWebSocket(req, l);
+            } catch (RuntimeException e) {
+                worker.stopNow();
+                decoder = null;
+                throw e;
+            }
         }
     }
 

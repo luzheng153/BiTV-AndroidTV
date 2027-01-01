@@ -6,6 +6,7 @@ import org.json.JSONObject;
 import java.io.ByteArrayOutputStream;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
+import java.nio.charset.StandardCharsets;
 import java.util.zip.Inflater;
 
 /**
@@ -48,32 +49,48 @@ final class LiveDanmakuCodec {
 
     /** 解析一个或多个拼接在一起的协议包；压缩通知包递归展开。 */
     static void handle(byte[] data, Listener listener) {
-        int off = 0;
-        while (off + 16 <= data.length) {
+        if (data == null || data.length == 0) return;
+        // 一帧里往往塞了几十条通知，Inflater / 输出缓冲只在帧内复用，避免逐包创建并重复拷贝 body
+        Inflater inflater = new Inflater();
+        ByteArrayOutputStream inflated = new ByteArrayOutputStream(4096);
+        byte[] inflateBuf = new byte[8192];
+        try {
+            handleRange(data, 0, data.length, listener, inflater, inflated, inflateBuf);
+        } finally {
+            inflater.end();
+        }
+    }
+
+    private static void handleRange(byte[] data, int start, int length, Listener listener,
+                                    Inflater inflater, ByteArrayOutputStream inflated,
+                                    byte[] inflateBuf) {
+        int off = start;
+        int end = start + length;
+        while (off + 16 <= end) {
             int total = readInt(data, off);
             int headerLen = readShort(data, off + 4);
             int version = readShort(data, off + 6);
             int op = readInt(data, off + 8);
-            if (total <= 0 || off + total > data.length) break;
+            if (total <= 0 || headerLen < 16 || headerLen > total || off + total > end) break;
+            int bodyOff = off + headerLen;
             int bodyLen = total - headerLen;
-            if (bodyLen < 0) break;
-            byte[] body = new byte[bodyLen];
-            System.arraycopy(data, off + headerLen, body, 0, bodyLen);
             off += total;
 
             if (op == OP_NOTIFY) {
                 if (version == 2) {
-                    // zlib 压缩，里面可能拼了多个包
-                    byte[] inflated = inflate(body);
-                    if (inflated != null) handle(inflated, listener);
+                    // zlib 压缩，里面可能拼了多个包；直接从原数组切片解压，不再先 copy 一份 body
+                    byte[] out = inflate(data, bodyOff, bodyLen, inflater, inflated, inflateBuf);
+                    if (out != null) {
+                        handleRange(out, 0, out.length, listener, inflater, inflated, inflateBuf);
+                    }
                 } else if (version == 3) {
                     // brotli：没引依赖，忽略（已用 protover=2，正常不会收到）
                     listener.onBrotliIgnored();
                 } else {
-                    parseJson(new String(body, java.nio.charset.StandardCharsets.UTF_8), listener);
+                    parseJson(new String(data, bodyOff, bodyLen, StandardCharsets.UTF_8), listener);
                 }
             } else if (op == OP_AUTH_REPLY) {
-                listener.onAuthReply(new String(body, java.nio.charset.StandardCharsets.UTF_8));
+                listener.onAuthReply(new String(data, bodyOff, bodyLen, StandardCharsets.UTF_8));
             } else if (op == OP_HEARTBEAT_REPLY) {
                 // 心跳回包，正常
             } else {
@@ -108,12 +125,12 @@ final class LiveDanmakuCodec {
         }
     }
 
-    private static byte[] inflate(byte[] data) {
-        Inflater inf = new Inflater();
+    private static byte[] inflate(byte[] data, int off, int len,
+                                  Inflater inf, ByteArrayOutputStream bos, byte[] buf) {
         try {
-            inf.setInput(data);
-            ByteArrayOutputStream bos = new ByteArrayOutputStream();
-            byte[] buf = new byte[8192];
+            inf.reset();
+            inf.setInput(data, off, len);
+            bos.reset();
             while (!inf.finished()) {
                 int n = inf.inflate(buf);
                 if (n == 0) break;
@@ -122,8 +139,6 @@ final class LiveDanmakuCodec {
             return bos.toByteArray();
         } catch (Exception e) {
             return null;
-        } finally {
-            inf.end();
         }
     }
 

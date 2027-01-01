@@ -8,12 +8,45 @@ import com.dsfish.bilitv.api.BiliApi;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
+import java.util.concurrent.Callable;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.ThreadFactory;
+import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * 后台取流：把 Intent 与当前清晰度/解码偏好解析成可播放的 {@link PlaybackSource}。
  * 直播选路、番剧取流、普通视频分 P 时长计算都在这里完成，不碰 UI 与播放器状态。
  */
 final class PlaybackSourceResolver {
+
+    /** 起播取流时的并行小任务（videoInfo + playurl / pgcUrl + season 详情） */
+    private static final ExecutorService RESOLVE_POOL =
+            Executors.newFixedThreadPool(2, new ThreadFactory() {
+                private final AtomicInteger seq = new AtomicInteger();
+
+                @Override
+                public Thread newThread(Runnable r) {
+                    Thread t = new Thread(r, "playback-resolve-" + seq.incrementAndGet());
+                    t.setDaemon(true);
+                    return t;
+                }
+            });
+
+    private static <T> T await(Future<T> future) throws Exception {
+        try {
+            return future.get();
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new Exception("取流被取消", e);
+        } catch (ExecutionException e) {
+            Throwable cause = e.getCause();
+            if (cause instanceof Exception) throw (Exception) cause;
+            throw new Exception(cause);
+        }
+    }
 
     /** 充电专属且当前账号没有解锁：取流前就拦下，避免 playurl 只返回试看/空流导致一直转圈。 */
     static final class UpowerExclusiveException extends Exception {
@@ -92,14 +125,28 @@ final class PlaybackSourceResolver {
 
         if (req.pgc) {
             if (req.epId <= 0) throw new Exception("缺少剧集信息");
-            BiliApi.PgcUrl p = BiliApi.pgcUrl(req.epId, req.qn, req.wantDolby, req.wantCodec);
+            final long epId = req.epId;
+            // 整季详情与取流互不依赖，并行请求，少等一个 RTT
+            Future<BiliApi.Season> seasonFuture = RESOLVE_POOL.submit(new Callable<BiliApi.Season>() {
+                @Override
+                public BiliApi.Season call() throws Exception {
+                    return BiliApi.pgcSeasonByEp(epId);
+                }
+            });
+            BiliApi.PgcUrl p;
+            try {
+                p = BiliApi.pgcUrl(req.epId, req.qn, req.wantDolby, req.wantCodec);
+            } catch (Exception e) {
+                seasonFuture.cancel(true);
+                throw e;
+            }
             // 优先 DASH（1080P 高码率只有 DASH 通道有），MP4 仅兜底
             r.vUrl = p.videoUrl;
             r.aUrl = p.audioUrl;
             r.vUrls = p.videoUrls;
             r.aUrls = p.audioUrls;
             r.mp4Urls = p.urls;             // MP4 兜底的全部候选（断流换源用）
-            r.url = TextUtils.isEmpty(p.videoUrl) ? BiliApi.pickUrl(p.urls) : "";
+            r.url = TextUtils.isEmpty(p.videoUrl) ? BiliApi.pickUrlFast(p.urls) : "";
             r.qn = p.videoId > 0 ? p.videoId : p.quality;
             r.preview = p.preview;
             r.codec = p.videoCodec > 0 ? p.videoCodec : 7;
@@ -110,7 +157,7 @@ final class PlaybackSourceResolver {
             // 整季详情带短期缓存：一次拿到就同时补齐当前 cid、时长与右侧剧集列表，
             // 不再让 pgcCid / pgcEpDuration 各自完整拉一遍全季详情。
             try {
-                BiliApi.Season season = BiliApi.pgcSeasonByEp(req.epId);
+                BiliApi.Season season = await(seasonFuture);
                 if (season != null && season.episodes != null && !season.episodes.isEmpty()) {
                     r.pages = new ArrayList<>();
                     for (int i = 0; i < season.episodes.size(); i++) {
@@ -140,15 +187,41 @@ final class PlaybackSourceResolver {
             return r;
         }
 
-        BiliApi.VideoInfo vi = BiliApi.videoInfo(req.bvid);
-        // 充电专属且当前账号未解锁（is_upower_play=false）时直接拦截；
-        // 已充电/已解锁的账号 is_upower_play=true，照常取流并播放完整视频。
-        if (vi.upowerExclusive && !vi.upowerPlay) {
-            throw new UpowerExclusiveException(vi.title);
+        BiliApi.VideoInfo vi;
+        BiliApi.VideoUrl v;
+        if (req.cid > 0) {
+            // 分 P / 历史续播等已知 cid 的场景：videoInfo 和 playurl 并行，少等一个 RTT；
+            // 充电专属拦截仍以 videoInfo 为准，命中时立即取消在途 playurl。
+            final long knownCid = req.cid;
+            Future<BiliApi.VideoUrl> playFuture = RESOLVE_POOL.submit(new Callable<BiliApi.VideoUrl>() {
+                @Override
+                public BiliApi.VideoUrl call() throws Exception {
+                    return BiliApi.videoUrl(req.bvid, knownCid, req.qn, req.wantDolby, req.wantCodec);
+                }
+            });
+            try {
+                vi = BiliApi.videoInfo(req.bvid);
+                if (vi.upowerExclusive && !vi.upowerPlay) {
+                    playFuture.cancel(true);
+                    throw new UpowerExclusiveException(vi.title);
+                }
+                v = await(playFuture);
+            } catch (Exception e) {
+                playFuture.cancel(true);
+                throw e;
+            }
+        } else {
+            vi = BiliApi.videoInfo(req.bvid);
+            // 充电专属且当前账号未解锁（is_upower_play=false）时直接拦截；
+            // 已充电/已解锁的账号 is_upower_play=true，照常取流并播放完整视频。
+            if (vi.upowerExclusive && !vi.upowerPlay) {
+                throw new UpowerExclusiveException(vi.title);
+            }
+            // 播放分P 时 cid 已经指定，别再退回第一 P
+            long c = req.cid > 0 ? req.cid : vi.cid;
+            v = BiliApi.videoUrl(req.bvid, c, req.qn, req.wantDolby, req.wantCodec);
         }
-        // 播放分P 时 cid 已经指定，别再退回第一 P
         long c = req.cid > 0 ? req.cid : vi.cid;
-        BiliApi.VideoUrl v = BiliApi.videoUrl(req.bvid, c, req.qn, req.wantDolby, req.wantCodec);
         r.pages = vi.pages;
         r.title = vi.title;
         r.aid = vi.aid;
@@ -159,7 +232,7 @@ final class PlaybackSourceResolver {
         r.vUrls = v.videoUrls;
         r.aUrls = v.audioUrls;
         r.mp4Urls = v.urls;             // MP4 兜底的全部候选（断流换源用）
-        r.url = TextUtils.isEmpty(v.videoUrl) ? BiliApi.pickUrl(v.urls) : "";
+        r.url = TextUtils.isEmpty(v.videoUrl) ? BiliApi.pickUrlFast(v.urls) : "";
         r.qn = v.videoId > 0 ? v.videoId : v.quality;
         r.codec = v.videoCodec > 0 ? v.videoCodec : 7;
         r.audioCodec = v.audioCodec;

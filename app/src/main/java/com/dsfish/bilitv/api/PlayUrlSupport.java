@@ -200,8 +200,8 @@ final class PlayUrlSupport {
         return pool;
     }
 
-    private static void cancelRemaining(List<Future<String>> futures) {
-        for (Future<String> future : futures) {
+    private static void cancelRemaining(List<? extends Future<?>> futures) {
+        for (Future<?> future : futures) {
             if (future != null && !future.isDone()) future.cancel(true);
         }
     }
@@ -228,6 +228,144 @@ final class PlayUrlSupport {
     /** 网络切换 / 切换 CDN 线路后清空 CDN 优选结果，下次起播重新探测。 */
     public static void clearPreferredHosts() {
         PREF_CACHE.clear();
+    }
+
+    static final class PickedUrls {
+        String video = "";
+        String audio = "";
+    }
+
+    private static final class ProbeHit {
+        final int group;
+        final String url;
+
+        ProbeHit(int group, String url) {
+            this.group = group;
+            this.url = url;
+        }
+    }
+
+    /**
+     * 同时给 DASH 视频轨和音频轨挑 CDN：两组候选一起丢进同一个探测池并发探测，
+     * 不再先等视频组胜出再探音频组（原来两组串行最坏会叠加两次 6 秒超时）。
+     * 已有优选缓存 / 单候选的组直接返回，不发起网络探测。
+     */
+    public static PickedUrls pickPairFast(List<String> videoUrls, List<String> audioUrls) {
+        PickedUrls picked = new PickedUrls();
+        boolean hasVideo = videoUrls != null && !videoUrls.isEmpty();
+        boolean hasAudio = audioUrls != null && !audioUrls.isEmpty();
+        if (!hasVideo) picked.video = "";
+        if (!hasAudio) picked.audio = "";
+
+        String cachedVideo = null;
+        String cachedAudio = null;
+        if (hasVideo) {
+            cachedVideo = takePreferred(videoUrls);
+            if (cachedVideo != null) {
+                com.dsfish.bilitv.AppLog.i("BiliTV", "cdn prefer hit " + hostOf(cachedVideo));
+            } else if (videoUrls.size() == 1) {
+                cachedVideo = videoUrls.get(0);
+            }
+        }
+        if (hasAudio) {
+            cachedAudio = takePreferred(audioUrls);
+            if (cachedAudio != null) {
+                com.dsfish.bilitv.AppLog.i("BiliTV", "cdn prefer hit " + hostOf(cachedAudio));
+            } else if (audioUrls.size() == 1) {
+                cachedAudio = audioUrls.get(0);
+            }
+        }
+
+        boolean needVideo = hasVideo && cachedVideo == null;
+        boolean needAudio = hasAudio && cachedAudio == null;
+        if (!needVideo) picked.video = cachedVideo == null ? "" : cachedVideo;
+        if (!needAudio) picked.audio = cachedAudio == null ? "" : cachedAudio;
+        if (!needVideo && !needAudio) return picked;
+        if (!needVideo) {
+            picked.audio = pickUrlFast(audioUrls);
+            return picked;
+        }
+        if (!needAudio) {
+            picked.video = pickUrlFast(videoUrls);
+            return picked;
+        }
+
+        final CompletionService<ProbeHit> completion = new ExecutorCompletionService<>(PROBE_POOL);
+        final List<Future<ProbeHit>> videoFutures = new ArrayList<>();
+        final List<Future<ProbeHit>> audioFutures = new ArrayList<>();
+        final java.util.concurrent.atomic.AtomicBoolean stopVideo =
+                new java.util.concurrent.atomic.AtomicBoolean(false);
+        final java.util.concurrent.atomic.AtomicBoolean stopAudio =
+                new java.util.concurrent.atomic.AtomicBoolean(false);
+        for (final String u : videoUrls) {
+            videoFutures.add(completion.submit(new Callable<ProbeHit>() {
+                @Override
+                public ProbeHit call() {
+                    if (stopVideo.get() || Thread.currentThread().isInterrupted()) return new ProbeHit(0, null);
+                    boolean ok = Http.probe(u, REF_WWW);
+                    if (!ok && !stopVideo.get()) {
+                        com.dsfish.bilitv.AppLog.w("BiliTV", "probe fail " + shortUrl(u));
+                    }
+                    return (ok && !stopVideo.get()) ? new ProbeHit(0, u) : new ProbeHit(0, null);
+                }
+            }));
+        }
+        for (final String u : audioUrls) {
+            audioFutures.add(completion.submit(new Callable<ProbeHit>() {
+                @Override
+                public ProbeHit call() {
+                    if (stopAudio.get() || Thread.currentThread().isInterrupted()) return new ProbeHit(1, null);
+                    boolean ok = Http.probe(u, REF_WWW);
+                    if (!ok && !stopAudio.get()) {
+                        com.dsfish.bilitv.AppLog.w("BiliTV", "probe fail " + shortUrl(u));
+                    }
+                    return (ok && !stopAudio.get()) ? new ProbeHit(1, u) : new ProbeHit(1, null);
+                }
+            }));
+        }
+
+        String winnerVideo = null;
+        String winnerAudio = null;
+        long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(PROBE_WAIT_MS);
+        int total = videoFutures.size() + audioFutures.size();
+        try {
+            for (int i = 0; i < total && (winnerVideo == null || winnerAudio == null); i++) {
+                long remainNanos = deadline - System.nanoTime();
+                if (remainNanos <= 0) break;
+                Future<ProbeHit> done = completion.poll(remainNanos, TimeUnit.NANOSECONDS);
+                if (done == null) break;
+                ProbeHit hit;
+                try {
+                    hit = done.get();
+                } catch (java.util.concurrent.CancellationException cancelled) {
+                    continue;
+                } catch (ExecutionException ignored) {
+                    continue;
+                }
+                if (hit == null || hit.url == null) continue;
+                if (hit.group == 0 && winnerVideo == null) {
+                    winnerVideo = hit.url;
+                    stopVideo.set(true);
+                    cancelRemaining(videoFutures);
+                    rememberPreferred(videoUrls, winnerVideo);
+                } else if (hit.group == 1 && winnerAudio == null) {
+                    winnerAudio = hit.url;
+                    stopAudio.set(true);
+                    cancelRemaining(audioFutures);
+                    rememberPreferred(audioUrls, winnerAudio);
+                }
+            }
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        } finally {
+            stopVideo.set(true);
+            stopAudio.set(true);
+            cancelRemaining(videoFutures);
+            cancelRemaining(audioFutures);
+        }
+        picked.video = winnerVideo != null ? winnerVideo : videoUrls.get(0);
+        picked.audio = winnerAudio != null ? winnerAudio : audioUrls.get(0);
+        return picked;
     }
 
     /**

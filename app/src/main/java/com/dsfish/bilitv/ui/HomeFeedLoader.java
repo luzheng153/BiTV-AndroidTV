@@ -262,8 +262,7 @@ final class HomeFeedLoader {
     boolean restoreCacheForCurrentTab(boolean focusList) {
         HomeFeedCache.Entry c = cacheStore.get(cacheKeyForCurrentTab());
         if (c == null || c.items == null || c.items.isEmpty()) return false;
-        adapter.clear();
-        adapter.addAll(new ArrayList<>(c.items));
+        adapter.replaceIncremental(new ArrayList<>(c.items));
         hideEmpty();
         hasMore = c.hasMore;
         pageNo = Math.max(1, c.nextPage);
@@ -366,8 +365,7 @@ final class HomeFeedLoader {
                 }
                 hideEmpty();
                 int favFocus = focusNav.focusedItemPosition();
-                adapter.clear();
-                adapter.addAll(items);
+                adapter.replaceIncremental(items);
                 firstLoad = false;
                 hasMore = false;
                 pageNo = 1;

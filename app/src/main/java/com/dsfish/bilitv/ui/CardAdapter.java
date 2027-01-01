@@ -37,6 +37,9 @@ public class CardAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
     private static final int VT_DYNAMIC = 1;
     private static final int VT_ZONE = 2;
 
+    /** 局部刷新 payload：只更新标题 / 作者 / 时长 / 角标 / 副标题文字，不重新加载封面。 */
+    static final Object PAYLOAD_TEXT_ONLY = new Object();
+
     private final Context ctx;
     private final List<CardItem> data = new ArrayList<>();
     private final OnItemClick click;
@@ -69,11 +72,53 @@ public class CardAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
         notifyItemRangeRemoved(0, count);
     }
 
+    /** 分页追加：只通知新增区间，已经显示 / 绑定的卡片不重绑。 */
     public void addAll(List<CardItem> items) {
         if (items == null || items.isEmpty()) return;
         int start = data.size();
         data.addAll(items);
         notifyItemRangeInserted(start, items.size());
+    }
+
+    /**
+     * 增量替换整份列表：前缀相同的卡片尽量原地保留，文字变化走 payload 局部刷新，
+     * 仅新增 / 删除尾部区间；只有顺序错位或无稳定 key 时才回退 clear + addAll。
+     * 用于后台刷新第 1 页、缓存恢复、收藏夹 / 番剧列表重建等避免整列表重绑。
+     */
+    public void replaceIncremental(List<CardItem> items) {
+        if (items == data) return;
+        if (items == null || items.isEmpty()) {
+            clear();
+            return;
+        }
+        int oldSize = data.size();
+        if (oldSize == 0) {
+            addAll(items);
+            return;
+        }
+        // 只对带相对时间的卡片计算当前尾文案：时间戳没变但跨天时也要触发 payload 刷新。
+        ArrayList<String> newTails = new ArrayList<>(items.size());
+        for (int k = 0; k < items.size(); k++) {
+            CardItem it = items.get(k);
+            newTails.add(it != null && (it.watchAt > 0 || it.pubAt > 0) ? feedTail(it) : null);
+        }
+        CardListDiff.ApplyResult result = CardListDiff.apply(data, items, newTails);
+        if (result.fallbackReplace) {
+            clear();
+            addAll(items);
+            return;
+        }
+        for (CardListDiff.Op op : result.ops) {
+            if (op.kind == CardListDiff.OP_CHANGE_TEXT) {
+                notifyItemRangeChanged(op.start, op.count, PAYLOAD_TEXT_ONLY);
+            } else if (op.kind == CardListDiff.OP_CHANGE_FULL) {
+                notifyItemRangeChanged(op.start, op.count);
+            } else if (op.kind == CardListDiff.OP_INSERT) {
+                notifyItemRangeInserted(op.start, op.count);
+            } else if (op.kind == CardListDiff.OP_REMOVE) {
+                notifyItemRangeRemoved(op.start, op.count);
+            }
+        }
     }
 
     /** 按位置移除一条（推荐负反馈成功后使用），越界时忽略。 */
@@ -135,6 +180,23 @@ public class CardAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
         } else if (holder instanceof ZoneHolder) {
             ((ZoneHolder) holder).bind(item);
         }
+    }
+
+    @Override
+    public void onBindViewHolder(@NonNull RecyclerView.ViewHolder holder, int position,
+                                 @NonNull List<Object> payloads) {
+        if (!payloads.isEmpty() && payloads.contains(PAYLOAD_TEXT_ONLY)) {
+            CardItem item = data.get(position);
+            if (holder instanceof CardHolder) {
+                ((CardHolder) holder).bindText(item);
+            } else if (holder instanceof DynHolder) {
+                ((DynHolder) holder).bindText(item);
+            } else if (holder instanceof ZoneHolder) {
+                ((ZoneHolder) holder).bind(item);
+            }
+            return;
+        }
+        onBindViewHolder(holder, position);
     }
 
     @Override
@@ -377,11 +439,17 @@ public class CardAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
 
         void bind(CardItem it) {
             loadImage(itemView.getContext(), cover, it.cover);
+            bindText(it);
+        }
+
+        /** payload 局部刷新：封面 URL 未变时跳过 Glide，只更新文字与角标。 */
+        void bindText(CardItem it) {
             title.setText(clean(it.title));
             StringBuilder s = new StringBuilder();
             if (!TextUtils.isEmpty(it.author)) s.append(clean(it.author));
             // 副标题：历史显示最后观看时间；视频卡片同时显示上传时间与播放量；直播卡片保持原样
             String tail = feedTail(it);
+            if (it.watchAt > 0 || it.pubAt > 0) it.renderedTail = tail;
             if (!TextUtils.isEmpty(tail)) {
                 if (s.length() > 0) s.append(" · ");
                 s.append(tail);
@@ -444,6 +512,18 @@ public class CardAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
         }
 
         void bind(CardItem it) {
+            bindText(it);
+            // 无媒体纯文字动态不显示封面区域，直接跳过 Glide
+            if (it.type == CardItem.TYPE_TEXT && TextUtils.isEmpty(it.cover)) {
+                mediaBox.setVisibility(View.GONE);
+                return;
+            }
+            mediaBox.setVisibility(View.VISIBLE);
+            loadImage(itemView.getContext(), cover, it.cover);
+        }
+
+        /** payload 局部刷新：封面 URL 未变时跳过 Glide，只更新作者、正文、标题与副标题。 */
+        void bindText(CardItem it) {
             author.setText(clean(it.author));
             if (TextUtils.isEmpty(it.text)) {
                 text.setVisibility(View.GONE);
@@ -456,16 +536,15 @@ public class CardAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
                 mediaBox.setVisibility(View.GONE);
                 return;
             }
-            mediaBox.setVisibility(View.VISIBLE);
-            loadImage(itemView.getContext(), cover, it.cover);
             title.setText(clean(it.title));
 
             StringBuilder s = new StringBuilder();
+            String tail = feedTail(it);
+            if (it.watchAt > 0 || it.pubAt > 0) it.renderedTail = tail;
             if (it.isLive()) {
                 s.append(clean(it.badge)).append(" · ");
                 if (!TextUtils.isEmpty(it.duration)) s.append(clean(it.duration));
             } else {
-                String tail = feedTail(it);
                 if (!TextUtils.isEmpty(tail)) s.append(tail);
                 else if (!TextUtils.isEmpty(it.badge)) s.append(clean(it.badge));
             }

@@ -35,7 +35,9 @@ final class HomeFeedDedupe {
         List<CardItem> uniq = new ArrayList<>(items == null ? 0 : items.size());
         if (items != null) {
             for (CardItem c : items) {
-                if (seen.add(key(c))) uniq.add(c);
+                String k = key(c);
+                // 无 bvid / epId / roomId 的条目没有稳定身份，不能统一按同一个空 key 去重成一条
+                if (k.isEmpty() || seen.add(k)) uniq.add(c);
             }
         }
         boolean followExhausted = tab == MainActivity.TAB_FOLLOW
@@ -43,12 +45,9 @@ final class HomeFeedDedupe {
         return new Result(uniq, followExhausted);
     }
 
-    /** 历史条目去重用的键：投稿用 bvid，番剧用 epId；直播用 roomId */
+    /** 历史 / 关注去重键：与 CardListDiff.stableKey 共用同一套稳定标识规则 */
     static String key(CardItem c) {
-        if (c == null) return "";
-        if (c.type == CardItem.TYPE_LIVE && c.roomId > 0) return "l:" + c.roomId;
-        if (c.bvid != null && c.bvid.length() > 0) return "b:" + c.bvid;
-        return "e:" + c.epId;
+        return CardListDiff.stableKey(c);
     }
 
     private HomeFeedDedupe() {

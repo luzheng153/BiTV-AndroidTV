@@ -273,8 +273,9 @@ final class VideoApi {
                     v.audioUrls.addAll(trackCandidates(pick.audio));
                     applyCdnPreference(v.videoUrls);
                     applyCdnPreference(v.audioUrls);
-                    v.videoUrl = pickUrlFast(v.videoUrls);
-                    v.audioUrl = pickUrlFast(v.audioUrls);
+                    PlayUrlSupport.PickedUrls picked = pickPairFast(v.videoUrls, v.audioUrls);
+                    v.videoUrl = picked.video;
+                    v.audioUrl = picked.audio;
                     moveToFront(v.videoUrls, v.videoUrl);
                     moveToFront(v.audioUrls, v.audioUrl);
                     v.videoId = pick.video.optInt("id");

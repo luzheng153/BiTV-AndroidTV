@@ -10,6 +10,7 @@ import org.json.JSONObject;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -130,9 +131,10 @@ final class RecommendApi {
     /**
      * App 推荐流条目不返回 pubdate；为让推荐卡片同时显示上传时间与播放量，
      * 对缺少 pubAt 的条目并发查询一次视频详情补发布时间（最多 10 条，失败或超时保持 0 不影响卡片展示）。
+     * 优化：8 线程一次并发补齐整页 + 30 分钟内存缓存（翻页/刷新重复稿件不再重复请求）+ 2.5 秒等待上限。
      */
     private static final ExecutorService PUBDATE_POOL =
-            Executors.newFixedThreadPool(4, new ThreadFactory() {
+            Executors.newFixedThreadPool(8, new ThreadFactory() {
                 private final AtomicInteger seq = new AtomicInteger();
 
                 @Override
@@ -142,18 +144,68 @@ final class RecommendApi {
                     return t;
                 }
             });
+    private static final long PUBDATE_WAIT_MS = 2500L;
+    private static final long PUBDATE_CACHE_TTL_MS = 30 * 60 * 1000L;
+    private static final int PUBDATE_CACHE_MAX = 256;
+
+    private static final class PubDateEntry {
+        final long value;
+        final long expireAt;
+
+        PubDateEntry(long value, long expireAt) {
+            this.value = value;
+            this.expireAt = expireAt;
+        }
+    }
+
+    private static final Map<String, PubDateEntry> PUBDATE_CACHE =
+            new LinkedHashMap<String, PubDateEntry>(64, 0.75f, true) {
+                @Override
+                protected boolean removeEldestEntry(Map.Entry<String, PubDateEntry> eldest) {
+                    return size() > PUBDATE_CACHE_MAX;
+                }
+            };
+
+    private static String pubDateKey(CardItem c) {
+        if (!TextUtils.isEmpty(c.bvid)) return "b:" + c.bvid;
+        return c.aid > 0 ? "a:" + c.aid : "";
+    }
+
+    private static synchronized long cachedPubDate(String key, long now) {
+        if (TextUtils.isEmpty(key)) return 0;
+        PubDateEntry e = PUBDATE_CACHE.get(key);
+        if (e == null) return 0;
+        if (e.expireAt <= now) {
+            PUBDATE_CACHE.remove(key);
+            return 0;
+        }
+        return e.value;
+    }
+
+    private static synchronized void rememberPubDate(String key, long value, long now) {
+        if (TextUtils.isEmpty(key) || value <= 0) return;
+        PUBDATE_CACHE.put(key, new PubDateEntry(value, now + PUBDATE_CACHE_TTL_MS));
+    }
 
     private static void fillMissingPubdates(List<CardItem> items) {
         if (items == null || items.isEmpty()) return;
         List<CardItem> targets = new ArrayList<>();
+        final long now = System.currentTimeMillis();
         for (CardItem c : items) {
             if (c == null || c.pubAt > 0) continue;
             if (c.aid <= 0 && TextUtils.isEmpty(c.bvid)) continue;
+            String key = pubDateKey(c);
+            long cached = cachedPubDate(key, now);
+            if (cached > 0) {
+                c.pubAt = cached;
+                continue;
+            }
             targets.add(c);
         }
         if (targets.isEmpty()) return;
         final CountDownLatch latch = new CountDownLatch(targets.size());
         for (final CardItem c : targets) {
+            final String key = pubDateKey(c);
             PUBDATE_POOL.execute(new Runnable() {
                 @Override
                 public void run() {
@@ -162,7 +214,11 @@ final class RecommendApi {
                         JSONObject o = getJson(API + "/x/web-interface/view?" + q, REF_WWW);
                         JSONObject d = o.optJSONObject("data");
                         if (d != null) {
-                            c.pubAt = firstPositive(d.optLong("pubdate", 0), d.optLong("ctime", 0));
+                            long pubAt = firstPositive(d.optLong("pubdate", 0), d.optLong("ctime", 0));
+                            if (pubAt > 0) {
+                                c.pubAt = pubAt;
+                                rememberPubDate(key, pubAt, System.currentTimeMillis());
+                            }
                         }
                     } catch (Exception ignored) {
                     } finally {
@@ -172,7 +228,7 @@ final class RecommendApi {
             });
         }
         try {
-            latch.await(4, TimeUnit.SECONDS);
+            latch.await(PUBDATE_WAIT_MS, TimeUnit.MILLISECONDS);
         } catch (InterruptedException ignored) {
             Thread.currentThread().interrupt();
         }
@@ -251,6 +307,7 @@ final class RecommendApi {
             String view = it.optString("cover_left_text_1");
             c.duration = (TextUtils.isEmpty(view) ? "" : view) + "次观看";
             c.pubAt = firstPositive(it.optLong("pubdate", 0), it.optLong("ctime", 0));
+            c.cid = pa != null ? pa.optLong("cid", 0) : 0;
             long dur = pa != null ? pa.optLong("duration") : 0;
             c.badge = dur > 0 ? formatDuration(dur) : formatDurationText(it.optString("cover_right_text"));
             out.add(c);
@@ -329,6 +386,7 @@ final class RecommendApi {
                     long view = stat != null ? stat.optLong("view") : 0;
                     c.duration = formatCount(view) + "次观看";
                     c.pubAt = firstPositive(it.optLong("pubdate"), it.optLong("ctime"));
+                    c.cid = it.optLong("cid", 0);
                     long dur = it.optLong("duration", 0);
                     c.badge = formatDuration(dur);
                     page.items.add(c);
@@ -450,6 +508,7 @@ final class RecommendApi {
                     c.text = desc != null ? desc.optString("text") : "";
                     c.type = CardItem.TYPE_VIDEO;
                     c.bvid = bvid;
+                    c.cid = archive.optLong("cid", 0);
                     c.pubAt = moduleAuthor != null ? moduleAuthor.optLong("pub_ts", 0) : 0;
                     if (c.pubAt <= 0) c.pubAt = archive.optLong("pubdate", 0);
                     c.title = archive.optString("title");

@@ -267,8 +267,9 @@ final class PgcApi {
                 // 并发探测挑一个能连通的，并把它挪到候选列表首位（播放器回退时优先用它）
                 applyCdnPreference(p.videoUrls);
                 applyCdnPreference(p.audioUrls);
-                p.videoUrl = pickUrlFast(p.videoUrls);
-                p.audioUrl = pickUrlFast(p.audioUrls);
+                PlayUrlSupport.PickedUrls picked = pickPairFast(p.videoUrls, p.audioUrls);
+                p.videoUrl = picked.video;
+                p.audioUrl = picked.audio;
                 moveToFront(p.videoUrls, p.videoUrl);
                 moveToFront(p.audioUrls, p.audioUrl);
                 p.videoId = pick.video.optInt("id");

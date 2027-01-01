@@ -173,11 +173,11 @@
         android:layout_gravity="center"
         android:visibility="gone" />
 
-    <!-- 底部细进度条：1.8dp（比原来的 6dp 细 70%），没有按钮和图标，直播时隐藏 -->
+    <!-- 底部细进度条：3dp，没有按钮和图标；正常播放隐藏，暂停 / 快进快退时显示，直播隐藏 -->
     <com.dsfish.bilitv.player.ThinProgressBar
         android:id="@+id/bottom_progress"
         android:layout_width="match_parent"
-        android:layout_height="1.8dp"
+        android:layout_height="3dp"
         android:layout_gravity="bottom"
         android:visibility="gone" />
 

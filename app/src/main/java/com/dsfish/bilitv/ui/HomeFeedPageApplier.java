@@ -55,9 +55,9 @@ final class HomeFeedPageApplier {
         items = deduped.items;
         if (deduped.followExhausted) loader.hasMore = false;
         if (wasCacheRefresh) {
-            // 后台刷新成功：整份替换缓存，保留用户当前卡片焦点（按位置夹到新列表范围）
-            loader.adapter.clear();
-            loader.adapter.addAll(items);
+            // 后台刷新成功：增量替换缓存（前缀文字变化走 payload、尾部插入/移除），
+            // 避免 clear+addAll 让整屏卡片重新绑定封面；仍保留用户当前卡片焦点。
+            loader.adapter.replaceIncremental(items);
             if (keepFocus >= 0 && loader.adapter.getItemCount() > 0) {
                 loader.focusNav.focusItemAt(Math.min(keepFocus, loader.adapter.getItemCount() - 1));
             } else if (anchorPos >= 0 && loader.adapter.getItemCount() > 0) {

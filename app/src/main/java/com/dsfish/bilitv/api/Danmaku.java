@@ -35,6 +35,17 @@ public class Danmaku {
         public int repeat = 1;
     }
 
+    /** 显示时同文弹幕合并窗口（毫秒）；合并应在后台线程完成，避免占用 UI 线程 */
+    public static final long MERGE_WINDOW_MS = 8000L;
+
+    /**
+     * 弹幕显示前的预处理：按时间窗口合并同文弹幕。
+     * 只做数据整理，不依赖 Android，调用方应放在后台线程执行。
+     */
+    public static List<Item> prepareForDisplay(List<Item> items) {
+        return mergeDuplicates(items, MERGE_WINDOW_MS);
+    }
+
     /**
      * 合并时间窗口内重复出现的相同文本弹幕（纯 Java 便于单测）。
      *
