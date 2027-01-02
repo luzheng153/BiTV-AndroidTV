@@ -1,6 +1,6 @@
 apply plugin: 'com.android.application'
 
-def appVersionName = '4.8.8'
+def appVersionName = '4.9'
 
 // 独立签名：工程根目录 keystore.properties 指向私有 keystore 文件；文件不存在时打印警告并退回 debug 签名
 def keystorePropsFile = rootProject.file('keystore.properties')
@@ -21,7 +21,7 @@ android {
         minSdk 23
         targetSdk 28
         // 版本号从 1.2 起正式标注（1.0 / 1.1 是 GitHub 上的旧包，未写入界面）
-        versionCode 99
+        versionCode 102
         versionName appVersionName
 
         // 默认视频编码：默认 AVC（兼容性更稳）；带 -Pcodec=hevc 出「默认 HEVC」版

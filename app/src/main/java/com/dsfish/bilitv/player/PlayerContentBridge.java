@@ -90,7 +90,7 @@ final class PlayerContentBridge implements PlaylistController.Host,
         session.prepared = false;
         danmaku.resetVideoState();
         overlay.showInfo("");
-        overlay.showHud("P" + page + (TextUtils.isEmpty(target.part) ? "" : " " + target.part));
+        // 左上角起播 / 暂停信息块已经展示完整标题（含分 P 标题），不再在画面顶部居中弹重复提示条
         engine.load();
     }
 
@@ -125,7 +125,7 @@ final class PlayerContentBridge implements PlaylistController.Host,
         session.prepared = false;
         danmaku.resetVideoState();
         overlay.showInfo("");
-        overlay.showHud("第 " + page + " 集" + (TextUtils.isEmpty(target.part) ? "" : " " + target.part));
+        // 左上角起播 / 暂停信息块已经展示完整标题（含剧集标题），不再在画面顶部居中弹重复提示条
         engine.load();
     }
 

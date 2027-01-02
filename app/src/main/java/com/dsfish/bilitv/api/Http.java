@@ -52,6 +52,41 @@ public class Http {
 
     private static OkHttpClient client;
 
+    /** 登录会话代际：退出登录时递增，阻止退出前发出的旧请求把 Cookie 写回。 */
+    private static final Object AUTH_LOCK = new Object();
+    private static long authEpoch = 0;
+
+    static boolean isBilibiliHost(String host) {
+        if (host == null || host.isEmpty()) return false;
+        String h = host.toLowerCase(java.util.Locale.US);
+        for (int i = 0; i < h.length(); i++) {
+            char c = h.charAt(i);
+            boolean ok = (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '.' || c == '-';
+            if (!ok) return false;
+        }
+        return "bilibili.com".equals(h) || h.endsWith(".bilibili.com");
+    }
+
+    static long currentAuthEpoch() {
+        synchronized (AUTH_LOCK) {
+            return authEpoch;
+        }
+    }
+
+    static boolean isResponseCookieEpochCurrent(long requestEpoch) {
+        synchronized (AUTH_LOCK) {
+            return requestEpoch == authEpoch;
+        }
+    }
+
+    /** 退出登录：递增会话代际并清空本地登录信息，与响应 Cookie 落盘共用同一把锁。 */
+    public static void clearLoginSession() {
+        synchronized (AUTH_LOCK) {
+            authEpoch++;
+            Sp.clearLogin();
+        }
+    }
+
     public static synchronized OkHttpClient client() {
         if (client == null) {
             client = baseClientBuilder().build();
@@ -156,8 +191,12 @@ public class Http {
                 .url(url)
                 .header("User-Agent", UA_PC)
                 .header("Accept", "application/json, text/plain, */*")
-                .header("Accept-Language", "zh-CN,zh;q=0.9")
-                .header("Cookie", cookie());
+                .header("Accept-Language", "zh-CN,zh;q=0.9");
+        HttpUrl parsed = HttpUrl.parse(url);
+        if (parsed != null && isBilibiliHost(parsed.host())) {
+            String c = cookie();
+            if (!TextUtils.isEmpty(c)) rb.header("Cookie", c);
+        }
         if (!TextUtils.isEmpty(referer)) {
             rb.header("Referer", referer);
             if (withOrigin) {
@@ -581,6 +620,7 @@ public class Http {
      * 读 body 期间取消不掉，慢响应会继续占着 Async.POOL 的线程。
      */
     private static BoundResponse executeBound(final Call call) throws IOException {
+        final long requestEpoch = currentAuthEpoch();
         final Closeable hook = ActiveCalls.bind(new Runnable() {
             @Override
             public void run() {
@@ -590,7 +630,7 @@ public class Http {
         try {
             if (Thread.currentThread().isInterrupted()) call.cancel();
             Response resp = call.execute();
-            saveResponseCookies(resp);
+            saveResponseCookies(resp, requestEpoch);
             return new BoundResponse(resp, hook);
         } catch (IOException | RuntimeException e) {
             try {
@@ -602,23 +642,30 @@ public class Http {
     }
 
     /** 普通接口响应里带了新的登录 Cookie 也顺手合并落盘（以前只有扫码登录轮询会保存）。 */
-    private static void saveResponseCookies(Response resp) {
+    private static void saveResponseCookies(Response resp, long requestEpoch) {
         if (resp == null || resp.request() == null || resp.request().url() == null) return;
         String host = resp.request().url().host();
-        if (host == null) return;
-        String h = host.toLowerCase(java.util.Locale.US);
-        if (!"bilibili.com".equals(h) && !h.endsWith(".bilibili.com")) return;
+        if (!isBilibiliHost(host)) return;
         List<String> setCookies = resp.headers("Set-Cookie");
         if (setCookies == null || setCookies.isEmpty()) return;
-        saveCookies(setCookies);
+        synchronized (AUTH_LOCK) {
+            if (requestEpoch != authEpoch) return;
+            mergeCookiesLocked(setCookies);
+        }
     }
 
     /**
      * 从响应头里提取 Set-Cookie 中需要持久化的登录字段并合并到本地。
      * 空值 / deleted / Max-Age=0 / 已过期视为删除该字段。
      */
-    public static synchronized void saveCookies(List<String> setCookieHeaders) {
+    public static void saveCookies(List<String> setCookieHeaders) {
         if (setCookieHeaders == null || setCookieHeaders.isEmpty()) return;
+        synchronized (AUTH_LOCK) {
+            mergeCookiesLocked(setCookieHeaders);
+        }
+    }
+
+    private static void mergeCookiesLocked(List<String> setCookieHeaders) {
         String saved = Sp.get("cookie", "");
         String merged = CookieHeader.merge(saved, setCookieHeaders, System.currentTimeMillis());
         if (!merged.equals(saved)) Sp.put("cookie", merged);

@@ -2,9 +2,16 @@
 
 小米盒子4（Android 6.0.1 / Amlogic S905L）专用的 B 站第三方客户端，为**遥控器**设计，纯 Java 实现、无广告、无原生库。
 
-**当前版本：v4.8.8**（`versionCode 99`，`minSdk 23` / `targetSdk 28`）
+**当前版本：v4.9**（`versionCode 102`，`minSdk 23` / `targetSdk 28`）
 
 版本号规则：通常每次修改 `versionName` 小数位 **+0.01、逢 10 进位**（`4.3.9 → 4.4.0`），也可按指定里程碑直接命名（如 `v4.6` / `v4.7` / `v4.8`）；`versionCode` 每次同步单调 `+1` 以保证 `adb install -r` 覆盖安装。
+
+v4.9 重点：
+- 版本号调整为 v4.9（`versionCode 102`），包含 v4.8.10 的全部改动：删除画面顶部居中的分 P / 剧集标题提示条，切换分 P、合集或番剧剧集时不再重复弹出「P20 分P标题」/「第N集 标题」提示。
+
+v4.8.9 重点：
+- 修复退出登录时的 Cookie 竞争：`Http` 增加登录会话代际，退出登录时在统一锁内递增代际并清除本地登录信息，退出前已发出的旧请求即使晚到也不会把登录 Cookie 写回；补充 `HttpCookiePolicyTest` 会话代际用例。
+- API 请求的 `Cookie` 请求头仅对 `bilibili.com` 及子域发送，非 B 站域名不再携带登录 Cookie；补充域名白名单单测（含伪造后缀域名与大小写用例）。
 
 v4.8.8 重点：
 - 播放器底部进度条默认在正常播放时隐藏，暂停、遥控器快进快退 / 触摸拖动以及 seek 后 3 秒反馈时显示；直播保持隐藏，播放结束后仍显示满条。
@@ -216,7 +223,7 @@ v4.3.2 重点：新增循环播放模式（顺序连播 / 单集循环 / 列表�
 2. 用 U 盘拷到盒子安装，或通过 ADB 安装：
 
 ```bash
-adb install -r BiTV-v4.8.8.apk
+adb install -r BiTV-v4.9.apk
 ```
 
 覆盖安装（`-r`）会保留登录态、设置、历史记录与收藏；包名固定为 `com.dsfish.bilitv`。
@@ -233,9 +240,9 @@ adb install -r BiTV-v4.8.8.apk
 gradle --no-daemon --max-workers=2 testDebugUnitTest lintRelease assembleRelease
 ```
 
-- 单元测试：55 个测试类、232 个 `@Test` 用例。
+- 单元测试：56 个测试类、235 个 `@Test` 用例。
 - Release APK 输出：`app/build/outputs/apk/release/app-release.apk`。
-- Release 已开启 R8 混淆与资源压缩，APK 约 2.8 MB；构建后自动导出 `mapping/BiTV-v4.8.8-mapping.txt` 用于还原崩溃堆栈。
+- Release 已开启 R8 混淆与资源压缩，APK 约 2.8 MB；构建后自动导出 `mapping/BiTV-v4.9-mapping.txt` 用于还原崩溃堆栈。
 - Lint 配置：已单独屏蔽 `ExpiredTargetSdkVersion`（保留 `targetSdk 28` 以兼容 Android 6 盒子），同时开启 `abortOnError true` 与 `checkReleaseBuilds true`，其余 Fatal 级问题（如 `NewApi`）会阻断 Release 构建。
 - 默认解码 AVC，可用 `-Pcodec=hevc` 构建默认 HEVC 版本。
 
@@ -255,7 +262,7 @@ app/src/main/java/com/dsfish/bilitv/
 └── BiliApplication.java / AppLog.java
 
 app/src/main/res/     # 布局、样式、矢量图标与位图资源
-app/src/test/         # 55 个纯 JVM 测试类（232 个用例）
+app/src/test/         # 56 个纯 JVM 测试类（235 个用例）
 app/build.gradle      # 版本号与依赖
 ```
 

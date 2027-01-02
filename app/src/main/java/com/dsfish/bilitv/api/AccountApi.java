@@ -280,7 +280,7 @@ final class AccountApi {
         } catch (Exception ignored) {
             // 注销失败不影响本地退出
         }
-        Sp.clearLogin();
+        Http.clearLoginSession();
     }
 
 }
