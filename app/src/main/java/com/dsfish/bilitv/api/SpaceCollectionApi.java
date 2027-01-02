@@ -125,6 +125,7 @@ final class SpaceCollectionApi {
             c.title = it.optString("title");
             c.cover = fixPic(it.optString("pic"));
             c.badge = formatDuration(it.optLong("duration", 0));
+            c.pubAt = spacePubAt(it);
             JSONObject stat = it.optJSONObject("stat");
             long view = stat != null ? stat.optLong("view", 0) : 0;
             c.duration = formatCount(view) + "次观看";

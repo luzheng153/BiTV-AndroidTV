@@ -158,6 +158,8 @@ final class AccountApi {
             c.author = it.optString("author");
             c.badge = formatDurationText(it.optString("length"));   // 接口是 "02:40" 这种字符串，统一转成 xx:yy:zz
             c.duration = formatCount(it.optLong("play")) + "次观看";
+            // 空间投稿 vlist 的上传时间是 created（缺失时退回 ctime / pubdate）
+            c.pubAt = spacePubAt(it);
             if (TextUtils.isEmpty(c.bvid)) continue;
             page.items.add(c);
         }
@@ -202,6 +204,7 @@ final class AccountApi {
                 c.cover = fixPic(it.optString("pic"));
                 c.author = "";
                 c.badge = formatDuration(it.optLong("duration", 0));
+                c.pubAt = spacePubAt(it);
                 JSONObject stat = it.optJSONObject("stat");
                 c.duration = formatCount(stat != null ? stat.optLong("view", 0) : 0) + "次观看";
                 if (TextUtils.isEmpty(c.bvid)) continue;

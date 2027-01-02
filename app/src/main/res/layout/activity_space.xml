@@ -17,7 +17,7 @@
         android:paddingBottom="4dp"
         android:clipToPadding="false">
 
-        <!-- 头像区域：圆形头像（Glide circleCrop 自动裁圆，无需手动裁剪图片）；UP 主在直播时头像下方挂粉色「正在直播」角标，整块可点进直播间。
+        <!-- 头像区域：圆形头像（Glide circleCrop 自动裁圆，无需手动裁剪图片）；UP 主在直播时头像下方挂粉色「直播中」角标，整块可点进直播间。
              face_box 比头像大一圈（64dp 外框 + 52dp 头像），焦点光圈画在 64dp 外框上，不遮挡头像上的直播角标文字 -->
         <FrameLayout
             android:id="@+id/face_box"
@@ -48,7 +48,7 @@
                 android:background="@drawable/bg_live_badge"
                 android:singleLine="true"
                 android:gravity="center"
-                android:text="正在直播"
+                android:text="直播中"
                 android:textColor="#FFFFFFFF"
                 android:textSize="10sp"
                 android:visibility="gone" />
@@ -122,7 +122,7 @@
     </LinearLayout>
 
     <!-- 顶部横向菜单：全部视频投稿 + 当前 UP 主的每个合集 / 系列，全部同级
-         注意：HorizontalScrollView 构造时会强制 focusable=true，需在 SpaceActivity 中再显式 setFocusable(false) -->
+         注意：HorizontalScrollView 构造时会强制 focusable=true，需在代码中再显式 setFocusable(false) -->
     <HorizontalScrollView
         android:id="@+id/submenu_scroll"
         android:layout_width="match_parent"

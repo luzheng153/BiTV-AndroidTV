@@ -23,14 +23,24 @@ public final class NetworkMonitor {
     private ConnectivityManager.NetworkCallback callback;
     private Network lastNetwork;
     private Listener listener;
+    /** Android 5 上注册回调时若网络已连接，会立即收到一次 onAvailable；忽略这一次，避免启动即误判为网络切换。 */
+    private boolean ignoreInitialAvailable;
 
     public NetworkMonitor(Context context) {
         cm = (ConnectivityManager) context.getApplicationContext()
                 .getSystemService(Context.CONNECTIVITY_SERVICE);
         if (cm != null) {
-            try {
-                lastNetwork = cm.getActiveNetwork();
-            } catch (Exception ignored) {
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.M) {
+                try {
+                    lastNetwork = cm.getActiveNetwork();
+                } catch (Exception ignored) {
+                }
+            } else {
+                try {
+                    android.net.NetworkInfo info = cm.getActiveNetworkInfo();
+                    ignoreInitialAvailable = info != null && info.isConnected();
+                } catch (Exception ignored) {
+                }
             }
         }
     }
@@ -46,6 +56,11 @@ public final class NetworkMonitor {
                     public void run() {
                         if (listener == null) return;
                         Network old = lastNetwork;
+                        if (ignoreInitialAvailable) {
+                            ignoreInitialAvailable = false;
+                            lastNetwork = network;
+                            return;
+                        }
                         if (old != null && old.equals(network)) return;
                         lastNetwork = network;
                         listener.onNetworkChanged();

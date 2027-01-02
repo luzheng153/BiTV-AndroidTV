@@ -1,10 +1,27 @@
 # BiTV-AndroidTV
 
-小米盒子4（Android 6.0.1 / Amlogic S905L）专用的 B 站第三方客户端，为**遥控器**设计，纯 Java 实现、无广告、无原生库。
+Android TV / 盒子专用 B 站第三方客户端（小米盒子4 Android 6.0.1、海信盒子 Android 5.1.1 验证通过），为**遥控器**设计，纯 Java 实现、无广告。
 
-**当前版本：v4.9**（`versionCode 102`，`minSdk 23` / `targetSdk 28`）
+**当前版本：v5.0.1**（`versionCode 105`，`minSdk 21` / `targetSdk 28`）
 
-版本号规则：通常每次修改 `versionName` 小数位 **+0.01、逢 10 进位**（`4.3.9 → 4.4.0`），也可按指定里程碑直接命名（如 `v4.6` / `v4.7` / `v4.8`）；`versionCode` 每次同步单调 `+1` 以保证 `adb install -r` 覆盖安装。
+版本号规则：通常每次修改 `versionName` 小数位 **+0.01、逢 10 进位**（`4.3.9 → 4.4.0`），也可按指定里程碑直接命名（如 `v4.6` / `v4.7` / `v4.8` / `v5.0` / `v5.0.1`）；`versionCode` 每次同步单调 `+1` 以保证 `adb install -r` 覆盖安装。
+
+v5.0.1 重点：
+- 修复字幕内容与当前视频不符（播放《16个AI玩水上大冲关》时加载出别的视频字幕）的根因：取字幕轨道列表的接口从 `/x/player/v2` 切换为 WBI 签名版 `/x/player/wbi/v2`（与 PiliPlus、BiliSail 一致）。旧接口同一参数连续请求会随机返回别的视频的字幕地址或空地址，切换后连续请求稳定返回当前视频正确字幕地址。
+- 新增 `SubtitleApiEndpointTest` 单测锁定字幕接口路径；JVM 测试总数 62 个测试类 / 260 个用例。
+
+v5.0 重点：
+- 修复 UP 主空间视频卡片看不到上传时间：投稿 / 合集 / 系列三个空间接口解析条目时漏填 `CardItem.pubAt`，现统一由 `ApiUtils.spacePubAt` 取值（投稿 vlist 用 `created`，合集 / 系列 / 投稿兜底 archives 用 `pubdate`，缺失退回 `ctime`），空间页卡片与推荐、热门、搜索等列表一致显示「上传时间 · 播放量」。
+- 新增 `SpacePubAtTest` 单测（4 个用例）；`app/build.gradle` 增加 JVM 单测用的真实 `org.json:json:20180813`，JVM 测试总数 61 个测试类 / 259 个用例。
+
+v4.10 重点：- 适配 Android 5：`minSdk` 降至 21；`CardAdapter` 的 `Paint.hasGlyph()`（API 23）在 Android 5 上跳过缺字判断并保留原字符，`NetworkMonitor.getActiveNetwork()`（API 23）加版本保护、依赖 API 21 的 `registerNetworkCallback`；已用海信 PX9（Android 5.1.1 / SDK 22）真机验证首页、视频播放与直播。
+- 修复 Android 5 关注开播点击直播卡片闪退回桌面：`NetworkMonitor` 在 API < 23 时忽略注册后的首次初始 `onAvailable` 回调（不再误判为网络切换），同时 `Http.onNetworkChanged()` 的 `ConnectionPool.evictAll()` 改到后台单线程执行，避免在主线程关闭 TLS socket 触发 `NetworkOnMainThreadException`。
+- 移除未使用的 `leanback` / `cardview` / `constraintlayout` 依赖，APK 从约 2.8 MB 降到约 2.5 MB。
+- 加入 Gradle Wrapper 7.6.4（`gradlew` / `gradlew.bat`），换机器可一键复现构建；新增 `app/src/androidTest` UI 自动化测试（首页顶栏与设置菜单导航、播放页启动冒烟、关注开播直播卡片点击回归，含首页、播放页启动、关注开播回归、UP 主空间菜单焦点、播放设置子面板返回焦点共 5 个测试类 / 7 个用例，海信 PX9 实测全部通过）；JVM 测试总数 60 个测试类 / 255 个用例。
+- 首页公开 Tab 仍使用与 v4.9 一致的仅内存缓存，不落盘；不启用 OkHttp 响应缓存。
+- 重构与文案统一：`SpaceActivity`（833 → 190 行）拆分为`SpaceHeaderController`（名片/关注/直播角标）、`SpaceCollectionMenuController`（横向菜单与合集加载）、`SpaceVideoListController`（分页列表与空态）与纯逻辑`SpaceRules`；`PlayerSettingsController`（752 → 389 行）保留弹窗导航与焦点恢复，9 个分类子面板拆到`PlayerQualityPanel` /`PlayerPlaybackSettingsPanels` /`PlayerOtherSettingsPanels`，分类与标题统一由`PlayerSettingsCatalog`提供。`Host`接口与对外调用签名不变，UI、遥控器焦点链与播放行为不变。
+- 统一文案：UP 主空间直播角标与内容描述统一为`直播中`（原残留`正在直播`）；首页设置与播放器设置的解码选项统一复用`UiTexts.codecOptions()`（HEVC / H.265（硬解）、AVC / H.264（硬解））与`UiTexts.CODEC_NOTE`，消除首页`优先`字样与说明`只用所选编码`的自相矛盾，首页保存 Toast 改为`AVC 解码` /`HEVC 解码`；登录引导、空态、关注按钮与 7 个`未改变`HUD 收敛到`UiTexts`（显示文本与原值逐一一致）。
+- 统一应用图标与 TV 桌面 Banner：以 `design/bitv_icon.svg` / `design/bitv_banner.svg` 为矢量母稿，重绘 mdpi / hdpi / xhdpi / xxhdpi / xxxhdpi 五档 `ic_launcher.png` 以及 1280×720 的 `drawable-nodpi/tv_banner.png`，统一为粉底（#FB7299）白色电视播放标志（Banner 配 BiTV 字标），解决海信桌面显示旧动漫 Banner、与系统图标图案不一致的问题。
 
 v4.9 重点：
 - 版本号调整为 v4.9（`versionCode 102`），包含 v4.8.10 的全部改动：删除画面顶部居中的分 P / 剧集标题提示条，切换分 P、合集或番剧剧集时不再重复弹出「P20 分P标题」/「第N集 标题」提示。
@@ -207,11 +224,11 @@ v4.3.2 重点：新增循环播放模式（顺序连播 / 单集循环 / 列表�
 
 | 项目 | 说明 |
 |---|---|
-| 系统版本 | Android 6.0（API 23）及以上；小米盒子4（Android 6.0.1）实机验证 |
+| 系统版本 | Android 5.0（API 21）及以上；小米盒子4（Android 6.0.1）与海信盒子 PX9（Android 5.1.1）实机验证 |
 | Android 15+ | `targetSdk 28` 可安装，未实机验证 |
-| Android 5.x 及以下 | 不支持（`minSdk 23`） |
+| Android 5.x | Android 5.1.1 海信 PX9 实测首页、点播与直播通过；Android 5.0（API 21）为最低支持版本，未实机验证 |
 | CPU 架构 | APK 无原生库，armv7 / arm64 / x86 均可安装 |
-| 硬件参考 | Amlogic S905L 实测通过；其它 Android 6.0+ 带遥控器的盒子 / 电视可用 |
+| 硬件参考 | Amlogic S905L（Android 6.0.1）与海信 PX9（Android 5.1.1）实测通过；其它 Android 5.1+ 带遥控器的盒子 / 电视可用 |
 | 内存 | 建议 1 GB 以上，2 GB 更稳 |
 | 分辨率 | 按 1080p 设计，4K 屏幕自动放大显示 |
 
@@ -223,7 +240,7 @@ v4.3.2 重点：新增循环播放模式（顺序连播 / 单集循环 / 列表�
 2. 用 U 盘拷到盒子安装，或通过 ADB 安装：
 
 ```bash
-adb install -r BiTV-v4.9.apk
+adb install -r BiTV-v5.0.1.apk
 ```
 
 覆盖安装（`-r`）会保留登录态、设置、历史记录与收藏；包名固定为 `com.dsfish.bilitv`。
@@ -232,17 +249,17 @@ adb install -r BiTV-v4.9.apk
 
 ## 四、构建
 
-环境要求：JDK 11、Android SDK（compileSdk 33）、Gradle 7.6.x（AGP 7.4.2）。
+环境要求：JDK 11+、Android SDK（compileSdk 33）；工程已带 Gradle Wrapper 7.6.4（AGP 7.4.2），无需预装 Gradle。
 
-在工程根目录执行：
+在工程根目录执行（Windows 用 `gradlew.bat`，Linux / macOS 用 `./gradlew`）：
 
 ```bash
-gradle --no-daemon --max-workers=2 testDebugUnitTest lintRelease assembleRelease
+./gradlew --no-daemon --max-workers=2 testDebugUnitTest lintRelease assembleRelease
 ```
 
-- 单元测试：56 个测试类、235 个 `@Test` 用例。
+- 单元测试：62 个测试类、260 个 `@Test` 用例；UI 自动化测试（`app/src/androidTest`）：5 个测试类、7 个用例，连接设备后执行 `./gradlew connectedDebugAndroidTest` 或 `adb shell am instrument -w com.dsfish.bilitv.test/androidx.test.runner.AndroidJUnitRunner`。
 - Release APK 输出：`app/build/outputs/apk/release/app-release.apk`。
-- Release 已开启 R8 混淆与资源压缩，APK 约 2.8 MB；构建后自动导出 `mapping/BiTV-v4.9-mapping.txt` 用于还原崩溃堆栈。
+- Release 已开启 R8 混淆与资源压缩，APK 约 2.5 MB；构建后自动导出 `mapping/BiTV-v5.0.1-mapping.txt` 用于还原崩溃堆栈。
 - Lint 配置：已单独屏蔽 `ExpiredTargetSdkVersion`（保留 `targetSdk 28` 以兼容 Android 6 盒子），同时开启 `abortOnError true` 与 `checkReleaseBuilds true`，其余 Fatal 级问题（如 `NewApi`）会阻断 Release 构建。
 - 默认解码 AVC，可用 `-Pcodec=hevc` 构建默认 HEVC 版本。
 
@@ -254,19 +271,23 @@ gradle --no-daemon --max-workers=2 testDebugUnitTest lintRelease assembleRelease
 app/src/main/java/com/dsfish/bilitv/
 ├── api/       # BiliApi 门面与 AccountApi / VideoApi / PgcApi / LiveApi / BrowseApi 等
 │              # WBI 与 App 签名、统一 HTTP、弹幕、直播分区规则与取流解析
-├── player/    # PlayerActivity（页面入口，478 行）与 53 个职责类：
+├── player/    # PlayerActivity（页面入口，478 行）与 58 个职责类：
 │              # 播放引擎、取流解析、预取、错误恢复、直播恢复、弹幕、字幕、设置面板等
 ├── ui/        # MainActivity（约 642 行）、首页信息流与焦点路由、各 Tab 控制器、
-│              # 搜索、番剧 / 影视详情、UP 主空间、收藏、登录与设置面板
+│              # 搜索、番剧 / 影视详情、UP 主空间（SpaceActivity 薄协调 + 3 个子控制器）、`n│              # 收藏、登录与设置面板
 ├── util/      # 偏好存储、诊断与播放统计、网络监听、CDN 规则与缓存、推荐 / 直播规则等
 └── BiliApplication.java / AppLog.java
 
 app/src/main/res/     # 布局、样式、矢量图标与位图资源
-app/src/test/         # 56 个纯 JVM 测试类（235 个用例）
+app/src/test/         # 62 个纯 JVM 测试类（260 个用例）
+app/src/androidTest/  # 5 个 UI 自动化测试类（7 个用例）
+design/               # 图标 / TV Banner 矢量母稿（SVG）
+tools/                # 图标渲染脚本（生成各密度 PNG）
 app/build.gradle      # 版本号与依赖
+gradlew / gradlew.bat # Gradle Wrapper 7.6.4
 ```
 
-技术栈：Java 8 + AppCompat + RecyclerView + Leanback，无 Kotlin、无 Compose；ExoPlayer 2.18.7、OkHttp 3.12.13、Gson 2.10.1、Glide 4.12.0。
+技术栈：Java 8 + AppCompat + RecyclerView，无 Kotlin、无 Compose；ExoPlayer 2.18.7、OkHttp 3.12.13、Gson 2.10.1、Glide 4.12.0。
 
 ---
 

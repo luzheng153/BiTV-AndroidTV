@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512">
+  <title>BiTV app icon</title>
+  <rect width="512" height="512" fill="#FB7299"/>
+  <!-- antennas -->
+  <g fill="none" stroke="#FFFFFF" stroke-width="24" stroke-linecap="round">
+    <line x1="194" y1="208" x2="142" y2="94"/>
+    <line x1="318" y1="208" x2="370" y2="94"/>
+  </g>
+  <!-- TV frame -->
+  <rect x="120" y="190" width="272" height="192" rx="42" ry="42" fill="none" stroke="#FFFFFF" stroke-width="26"/>
+  <!-- play triangle -->
+  <polygon points="228,238 228,334 318,286" fill="#FFFFFF"/>
+</svg>

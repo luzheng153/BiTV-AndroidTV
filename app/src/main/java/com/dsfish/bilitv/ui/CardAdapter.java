@@ -230,7 +230,13 @@ public class CardAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
             }
             boolean r;
             try {
-                r = glyphPaint.hasGlyph(String.valueOf(c));
+                // Paint.hasGlyph 是 API 23 新增；Android 5（API 21/22）无法可靠判断缺字，
+                // 保留原字符而不是误删。
+                if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.M) {
+                    r = glyphPaint.hasGlyph(String.valueOf(c));
+                } else {
+                    r = true;
+                }
             } catch (Throwable t) {
                 r = true;   // 异常时不误删
             }

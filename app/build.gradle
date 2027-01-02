@@ -1,6 +1,6 @@
 apply plugin: 'com.android.application'
 
-def appVersionName = '4.9'
+def appVersionName = '5.0.1'
 
 // 独立签名：工程根目录 keystore.properties 指向私有 keystore 文件；文件不存在时打印警告并退回 debug 签名
 def keystorePropsFile = rootProject.file('keystore.properties')
@@ -17,12 +17,13 @@ android {
 
     defaultConfig {
         applicationId "com.dsfish.bilitv"
-        // 小米盒子4 = Android 6.0.1 (SDK 23)
-        minSdk 23
+        // 小米盒子4 = Android 6.0.1 (SDK 23)；海信盒子 = Android 5.1.1 (SDK 22)
+        minSdk 21
         targetSdk 28
         // 版本号从 1.2 起正式标注（1.0 / 1.1 是 GitHub 上的旧包，未写入界面）
-        versionCode 102
+        versionCode 105
         versionName appVersionName
+        testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
 
         // 默认视频编码：默认 AVC（兼容性更稳）；带 -Pcodec=hevc 出「默认 HEVC」版
         def preferHevc = 'hevc'.equalsIgnoreCase((project.findProperty('codec') ?: 'avc').toString())
@@ -108,11 +109,17 @@ dependencies {
     implementation 'com.github.bumptech.glide:glide:4.12.0'
     annotationProcessor 'com.github.bumptech.glide:compiler:4.12.0'
 
-    implementation 'androidx.leanback:leanback:1.0.0'
     implementation 'androidx.appcompat:appcompat:1.6.1'
     implementation 'androidx.recyclerview:recyclerview:1.2.1'
-    implementation 'androidx.cardview:cardview:1.0.0'
-    implementation 'androidx.constraintlayout:constraintlayout:2.1.4'
 
     testImplementation 'junit:junit:4.13.2'
+    // JVM 单测里解析 JSON 用的真实 org.json（android.jar 里只是桩）
+    testImplementation 'org.json:json:20180813'
+
+    androidTestImplementation 'androidx.test:core:1.5.0'
+    androidTestImplementation 'androidx.test:runner:1.5.2'
+    androidTestImplementation 'androidx.test:rules:1.5.0'
+    androidTestImplementation 'androidx.test.ext:junit:1.1.5'
+    androidTestImplementation 'androidx.test.espresso:espresso-core:3.5.1'
+    androidTestImplementation 'androidx.test.uiautomator:uiautomator:2.2.0'
 }

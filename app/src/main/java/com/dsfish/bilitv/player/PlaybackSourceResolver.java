@@ -173,7 +173,7 @@ final class PlaybackSourceResolver {
                         if (ep.epId == req.epId) {
                             if (cid <= 0 && ep.cid > 0) cid = ep.cid;
                             if (durMs <= 0 && ep.durationMs > 0) durMs = ep.durationMs;
-                            // 番剧字幕 /x/player/v2 需要 bvid 或 aid（session.bvid 为空），这里补上当前集的 aid
+                            // 番剧字幕 /x/player/wbi/v2 需要 bvid 或 aid（session.bvid 为空），这里补上当前集的 aid
                             if (ep.aid > 0) r.aid = ep.aid;
                         }
                     }

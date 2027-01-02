@@ -123,8 +123,28 @@ public class Http {
     /** 网络切换后清空 DNS 与连接池，避免继续复用切网前失效的解析结果和长连接。 */
     public static synchronized void onNetworkChanged() {
         if (SHARED_DNS instanceof DnsCache) ((DnsCache) SHARED_DNS).clear();
-        SHARED_POOL.evictAll();
+        // evictAll() 会同步 close 空闲 socket；Android 5 的 StrictMode 会把主线程 close socket
+        // 判为 NetworkOnMainThreadException，统一放到后台线程回收连接池。
+        NETWORK_EVICT_POOL.execute(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    SHARED_POOL.evictAll();
+                } catch (Throwable ignored) {
+                }
+            }
+        });
     }
+
+    private static final java.util.concurrent.ExecutorService NETWORK_EVICT_POOL =
+            java.util.concurrent.Executors.newSingleThreadExecutor(new java.util.concurrent.ThreadFactory() {
+                @Override
+                public Thread newThread(Runnable r) {
+                    Thread t = new Thread(r, "bilitv-http-evict");
+                    t.setDaemon(true);
+                    return t;
+                }
+            });
 
     /**
      * IPv4 排前面（纯 Java 静态方法便于单测）。

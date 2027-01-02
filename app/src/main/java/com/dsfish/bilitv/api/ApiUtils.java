@@ -34,6 +34,15 @@ final class ApiUtils {
         return 0;
     }
 
+    /**
+     * 空间页（投稿 / 合集 / 系列）条目的上传时间（unix 秒）。
+     * 投稿 vlist 用 created；合集、系列和投稿兜底接口的 archives 用 pubdate（缺失时退回 ctime）。
+     */
+    static long spacePubAt(JSONObject it) {
+        if (it == null) return 0;
+        return firstPositive(it.optLong("created"), it.optLong("pubdate"), it.optLong("ctime"));
+    }
+
     public static String formatCount(long n) {
         if (n >= 100_000_000L) return String.format(Locale.US, "%.1f亿", n / 100_000_000.0);
         if (n >= 10_000L) return String.format(Locale.US, "%.1f万", n / 10_000.0);

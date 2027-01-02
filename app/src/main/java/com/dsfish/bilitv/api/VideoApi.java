@@ -117,7 +117,11 @@ final class VideoApi {
         return v;
     }
 
-    /** 取视频字幕轨道列表（普通视频 / 番剧共用 /x/player/v2；未登录或没有字幕时返回空列表） */
+    /** 字幕接口路径：旧版 /x/player/v2 会随机返回别的视频的字幕地址或空地址（串字幕根因），
+     *  与 PiliPlus / BiliSail 对齐改用 WBI 签名版 /x/player/wbi/v2。 */
+    static final String SUBTITLE_PLAYER_API = API + "/x/player/wbi/v2";
+
+    /** 取视频字幕轨道列表（普通视频 / 番剧共用 /x/player/wbi/v2；未登录或没有字幕时返回空列表） */
     public static List<SubtitleTrack> subtitleTracks(String bvid, long cid, long epId, long aid)
             throws Exception {
         Map<String, String> qp = new HashMap<>();
@@ -125,8 +129,8 @@ final class VideoApi {
         if (aid > 0) qp.put("aid", String.valueOf(aid));
         if (cid > 0) qp.put("cid", String.valueOf(cid));
         if (epId > 0) qp.put("ep_id", String.valueOf(epId));
-        // /x/player/v2 现在同样校验 WBI 签名，未签名直接回「请求错误」
-        JSONObject o = getSignedJson(API + "/x/player/v2", qp, REF_WWW);
+        // /x/player/wbi/v2 需要 WBI 签名（w_rid + wts），由 getSignedJson 统一处理
+        JSONObject o = getSignedJson(SUBTITLE_PLAYER_API, qp, REF_WWW);
         JSONObject data = o.optJSONObject("data");
         if (data == null) return new ArrayList<>();
         JSONObject sub = data.optJSONObject("subtitle");

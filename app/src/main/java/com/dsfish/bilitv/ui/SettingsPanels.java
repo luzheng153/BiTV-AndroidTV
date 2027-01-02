@@ -67,9 +67,8 @@ final class SettingsPanels {
     PanelSpec playQuality() {
         final OptionPanel panel = new OptionPanel(activity);
         final OptionPanel.Group gCodec = panel.addGroup("默认解码方式",
-                new String[]{"HEVC / H.265 优先", "AVC / H.264 优先（默认）"},
-                host.getPrefCodec() == 7 ? 1 : 0);
-        panel.addNote("选哪种编码就只用哪种；该编码没有可用轨道/流时才会自动换另一种。");
+                UiTexts.codecOptions(), host.getPrefCodec() == 7 ? 1 : 0);
+        panel.addNote(UiTexts.CODEC_NOTE);
         // 免登录 1080P（照 PiliPlus 的 p1080 / try_look=1）：未登录默认关、可手动开；
         // 已登录账号固定关闭、禁止开启（整组只留一行，避免误选）。
         final boolean loggedIn = Sp.isLogin();
@@ -95,7 +94,7 @@ final class SettingsPanels {
                 boolean p1080 = !Sp.isLogin() && gP1080.selected() == 0;
                 PlaySettings.setP1080(p1080);
                 Toast.makeText(activity,
-                        (avc ? "AVC 优先" : "HEVC 优先")
+                        (avc ? "AVC 解码" : "HEVC 解码")
                                 + " · 免登录1080P" + (p1080 ? "开" : "关"),
                         Toast.LENGTH_SHORT).show();
             }
